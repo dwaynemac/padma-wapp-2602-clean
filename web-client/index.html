@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WhatsApp Contacts API Demo</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">CRM Integration Demo</p>
+          <h1>WhatsApp Contacts API Client</h1>
+          <p class="lede">
+            Pair a WhatsApp account, trigger contact sync, and inspect cached contacts through the API.
+          </p>
+        </div>
+        <div class="hero-card">
+          <label>
+            API Base URL
+            <input id="apiBaseUrl" type="url" placeholder="http://localhost:3000" />
+          </label>
+          <label>
+            API Key
+            <input id="apiKey" type="password" placeholder="changeme" />
+          </label>
+          <label>
+            Account ID
+            <input id="accountId" type="text" placeholder="crm_account_1" />
+          </label>
+        </div>
+      </header>
+
+      <section class="panel actions">
+        <h2>Account Actions</h2>
+        <div class="button-grid">
+          <button id="ensureAccountBtn">Create / Ensure Account</button>
+          <button id="connectBtn">Connect (Get QR)</button>
+          <button id="refreshStatusBtn">Refresh Status</button>
+          <button id="syncBtn">Sync Contacts</button>
+          <button id="disconnectBtn">Disconnect</button>
+          <button id="logoutBtn" class="danger">Logout + Clear Auth</button>
+        </div>
+      </section>
+
+      <section class="grid">
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Account Status</h2>
+            <span id="statusBadge" class="status-pill neutral">unknown</span>
+          </div>
+          <dl class="status-list" id="statusList"></dl>
+          <div class="qr-block">
+            <h3>Pairing QR</h3>
+            <p class="muted">The QR image refreshes while the account is waiting for pairing.</p>
+            <img id="qrImage" alt="WhatsApp pairing QR" hidden />
+            <p id="qrPlaceholder" class="muted">No QR available</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Contacts</h2>
+            <div class="inline-controls">
+              <input id="contactsSearch" type="search" placeholder="Search name, phone, jid..." />
+              <button id="loadContactsBtn">Load Contacts</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Phone</th>
+                  <th>JID</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="contactsTableBody">
+                <tr>
+                  <td colspan="4" class="muted">No contacts loaded yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination">
+            <button id="nextPageBtn" disabled>Load Next Page</button>
+            <span id="paginationInfo" class="muted"></span>
+          </div>
+        </section>
+      </section>
+
+      <section class="panel logs">
+        <div class="panel-header">
+          <h2>Client Debug Log</h2>
+          <button id="clearLogBtn" class="ghost">Clear</button>
+        </div>
+        <pre id="debugLog"></pre>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+  </html>

@@ -1,0 +1,221 @@
+import type {Logger} from "pino";
+import type {AppConfig} from "../config.js";
+import {AppError} from "../errors.js";
+import type {AccountStatus, AccountSummary, ContactListQuery, ContactListResult, ContactRecord} from "../types/domain.js";
+import {assertValidAccountId} from "../utils/accountId.js";
+import {ContactStore} from "./contactStore.js";
+import {BaileysSession, type SyncTriggerResult} from "./baileysSession.js";
+import {FileRepository} from "./fileRepository.js";
+
+export interface AccountManagerPort {
+  initialize(): Promise<void>;
+  listAccounts(): Promise<AccountSummary[]>;
+  ensureAccount(accountId: string): Promise<AccountStatus>;
+  getStatus(accountId: string): Promise<AccountStatus>;
+  connect(accountId: string): Promise<AccountStatus>;
+  disconnect(accountId: string): Promise<AccountStatus>;
+  logout(accountId: string): Promise<AccountStatus>;
+  syncContacts(accountId: string): Promise<SyncTriggerResult>;
+  listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
+  getContact(accountId: string, jid: string): Promise<ContactRecord>;
+  shutdown(): Promise<void>;
+}
+
+export class AccountManager implements AccountManagerPort {
+  private readonly sessions = new Map<string, BaileysSession>();
+  private readonly lockedAccounts = new Set<string>();
+  private readonly waiters = new Map<string, Array<() => void>>();
+
+  constructor(
+    private readonly config: AppConfig,
+    private readonly logger: Logger,
+    private readonly fileRepository: FileRepository
+  ) {}
+
+  async initialize(): Promise<void> {
+    await this.fileRepository.ensureDir(this.config.dataDir);
+    await this.fileRepository.ensureDir(`${this.config.dataDir}/accounts`);
+  }
+
+  async listAccounts(): Promise<AccountSummary[]> {
+    await this.initialize();
+    const ids = new Set<string>(await this.fileRepository.listAccountIds(this.config.dataDir));
+    for (const id of this.sessions.keys()) {
+      ids.add(id);
+    }
+
+    const summaries = await Promise.all([...ids].sort().map((id) => this.summaryForAccount(id)));
+    return summaries;
+  }
+
+  async ensureAccount(accountId: string): Promise<AccountStatus> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId);
+      return session.getStatus();
+    });
+  }
+
+  async getStatus(accountId: string): Promise<AccountStatus> {
+    const session = await this.getOrCreateSession(assertValidAccountId(accountId), false);
+    return session.getStatus();
+  }
+
+  async connect(accountId: string): Promise<AccountStatus> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId);
+      return session.connect();
+    });
+  }
+
+  async disconnect(accountId: string): Promise<AccountStatus> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId, false);
+      return session.disconnect();
+    });
+  }
+
+  async logout(accountId: string): Promise<AccountStatus> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId, false);
+      return session.logout();
+    });
+  }
+
+  async syncContacts(accountId: string): Promise<SyncTriggerResult> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId, false);
+      return session.syncContacts();
+    });
+  }
+
+  async listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult> {
+    const session = await this.getOrCreateSession(accountId, false);
+    return session.listContacts(query);
+  }
+
+  async getContact(accountId: string, jid: string): Promise<ContactRecord> {
+    const session = await this.getOrCreateSession(accountId, false);
+    const contact = session.getContact(jid);
+    if (!contact) {
+      throw new AppError(404, "BAD_REQUEST", "Contact not found");
+    }
+
+    return contact;
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.sessions.values()].map((session) => session.dispose()));
+    this.sessions.clear();
+  }
+
+  private async summaryForAccount(accountId: string): Promise<AccountSummary> {
+    const active = this.sessions.get(accountId);
+    if (active) {
+      const status = active.getStatus();
+      return statusToSummary(status);
+    }
+
+    const paths = this.fileRepository.accountPaths(this.config.dataDir, accountId);
+    const persistedStatus = await this.fileRepository.readJson<AccountStatus | null>(paths.stateFile, null);
+    if (persistedStatus) {
+      return statusToSummary(persistedStatus);
+    }
+
+    const contactsPayload = await this.fileRepository.readJson<{items?: unknown[]}>(paths.contactsFile, {items: []});
+    return {
+      accountId,
+      createdAt: new Date().toISOString(),
+      connectionState: "idle",
+      contactCount: Array.isArray(contactsPayload.items) ? contactsPayload.items.length : 0,
+      lastSyncCompletedAt: null
+    };
+  }
+
+  private async getOrCreateSession(accountId: string, createIfMissing = true): Promise<BaileysSession> {
+    const normalizedAccountId = assertValidAccountId(accountId);
+    const existing = this.sessions.get(normalizedAccountId);
+    if (existing) {
+      return existing;
+    }
+
+    const paths = this.fileRepository.accountPaths(this.config.dataDir, normalizedAccountId);
+    const baseExists = await this.fileRepository.exists(paths.baseDir);
+
+    if (!baseExists && !createIfMissing) {
+      throw new AppError(404, "ACCOUNT_NOT_FOUND", `Account '${normalizedAccountId}' does not exist`);
+    }
+
+    await this.fileRepository.ensureAccountDirectories(this.config.dataDir, normalizedAccountId);
+    const contactStore = new ContactStore({
+      accountId: normalizedAccountId,
+      contactsFile: paths.contactsFile,
+      fileRepository: this.fileRepository,
+      logger: this.logger.child({component: "contacts", accountId: normalizedAccountId}),
+      storeWriteMs: this.config.storeWriteMs
+    });
+
+    const session = new BaileysSession({
+      accountId: normalizedAccountId,
+      authDir: paths.authDir,
+      stateFile: paths.stateFile,
+      config: this.config,
+      logger: this.logger.child({component: "account", accountId: normalizedAccountId}),
+      fileRepository: this.fileRepository,
+      contactStore
+    });
+
+    await session.initialize();
+    this.sessions.set(normalizedAccountId, session);
+    return session;
+  }
+
+  private async withAccountLock<T>(accountId: string, fn: () => Promise<T>): Promise<T> {
+    const normalizedAccountId = assertValidAccountId(accountId);
+    await this.acquireLock(normalizedAccountId);
+    try {
+      return await fn();
+    } finally {
+      this.releaseLock(normalizedAccountId);
+    }
+  }
+
+  private async acquireLock(accountId: string): Promise<void> {
+    if (!this.lockedAccounts.has(accountId)) {
+      this.lockedAccounts.add(accountId);
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      const queue = this.waiters.get(accountId) || [];
+      queue.push(resolve);
+      this.waiters.set(accountId, queue);
+    });
+    this.lockedAccounts.add(accountId);
+  }
+
+  private releaseLock(accountId: string): void {
+    const queue = this.waiters.get(accountId);
+    if (queue && queue.length > 0) {
+      const next = queue.shift();
+      if (queue.length === 0) {
+        this.waiters.delete(accountId);
+      } else {
+        this.waiters.set(accountId, queue);
+      }
+      next?.();
+      return;
+    }
+
+    this.lockedAccounts.delete(accountId);
+  }
+}
+
+function statusToSummary(status: AccountStatus): AccountSummary {
+  return {
+    accountId: status.accountId,
+    createdAt: status.createdAt,
+    connectionState: status.connectionState,
+    contactCount: status.contactCount,
+    lastSyncCompletedAt: status.sync.completedAt
+  };
+}

@@ -1,0 +1,73 @@
+export type ConnectionState = "idle" | "connecting" | "qr" | "open" | "close" | "logged_out" | "error";
+export type SyncState = "idle" | "running" | "completed" | "failed";
+
+export interface LoggerContext {
+  accountId?: string;
+  syncRunId?: string;
+  eventName?: string;
+}
+
+export interface ContactRecord {
+  accountId: string;
+  jid: string;
+  phoneNumber: string | null;
+  displayName: string | null;
+  notify: string | null;
+  verifiedName: string | null;
+  isBusiness: boolean;
+  isGroup: boolean;
+  isMe: boolean;
+  updatedAt: string;
+  source: "history_sync" | "contacts_upsert" | "contacts_update";
+}
+
+export interface SyncRunStatus {
+  syncRunId: string | null;
+  status: SyncState;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+  contactsWritten: number;
+  eventsObserved: number;
+  error: string | null;
+}
+
+export interface AccountStatus {
+  accountId: string;
+  createdAt: string;
+  connectionState: ConnectionState;
+  isConnected: boolean;
+  qr: string | null;
+  qrDataUrl: string | null;
+  qrUpdatedAt: string | null;
+  lastConnectedAt: string | null;
+  lastDisconnectedAt: string | null;
+  lastError: string | null;
+  contactCount: number;
+  sync: SyncRunStatus;
+  updatedAt: string;
+}
+
+export interface AccountSummary {
+  accountId: string;
+  createdAt: string;
+  connectionState: ConnectionState;
+  contactCount: number;
+  lastSyncCompletedAt: string | null;
+}
+
+export interface ContactListQuery {
+  q?: string;
+  limit: number;
+  cursor?: string;
+  updatedSince?: string;
+}
+
+export interface ContactListResult {
+  items: ContactRecord[];
+  page: {
+    nextCursor: string | null;
+    limit: number;
+    total: number;
+  };
+}

@@ -1,0 +1,665 @@
+import "../runtime/polyfills.js";
+import crypto from "node:crypto";
+import pino, {type Logger} from "pino";
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  useMultiFileAuthState
+} from "baileys";
+import {Boom} from "@hapi/boom";
+import type {AppConfig} from "../config.js";
+import {AppError} from "../errors.js";
+import type {AccountStatus, ContactListQuery, ContactListResult, ContactRecord, SyncRunStatus} from "../types/domain.js";
+import {nowIso, sleep} from "../utils/time.js";
+import {ContactStore} from "./contactStore.js";
+import {FileRepository} from "./fileRepository.js";
+import {generateQrDataUrl} from "./qrService.js";
+
+type WaVersionInfo = {
+  version: number[];
+  source: "wa-web" | "baileys" | "default";
+  isLatest?: boolean;
+};
+
+let waVersionPromise: Promise<WaVersionInfo> | null = null;
+
+export interface SyncTriggerResult {
+  httpStatus: 200 | 202;
+  sync: SyncRunStatus;
+  account: AccountStatus;
+}
+
+interface BaileysSessionOptions {
+  accountId: string;
+  authDir: string;
+  stateFile: string;
+  config: AppConfig;
+  logger: Logger;
+  fileRepository: FileRepository;
+  contactStore: ContactStore;
+}
+
+export class BaileysSession {
+  private socket: any | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempts = 0;
+  private manualDisconnect = false;
+  private activeSyncPromise: Promise<SyncRunStatus> | null = null;
+  private contactEventsObserved = 0;
+  private lastContactEventAtMs: number | null = null;
+  private initialized = false;
+  private disposed = false;
+  private persistPromise: Promise<void> = Promise.resolve();
+  private status: AccountStatus;
+
+  constructor(private readonly options: BaileysSessionOptions) {
+    const now = nowIso();
+    this.status = {
+      accountId: options.accountId,
+      createdAt: now,
+      connectionState: "idle",
+      isConnected: false,
+      qr: null,
+      qrDataUrl: null,
+      qrUpdatedAt: null,
+      lastConnectedAt: null,
+      lastDisconnectedAt: null,
+      lastError: null,
+      contactCount: 0,
+      sync: {
+        syncRunId: null,
+        status: "idle",
+        startedAt: null,
+        completedAt: null,
+        durationMs: null,
+        contactsWritten: 0,
+        eventsObserved: 0,
+        error: null
+      },
+      updatedAt: now
+    };
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+
+    await this.options.contactStore.load();
+    this.status.contactCount = this.options.contactStore.count();
+
+    const persisted = await this.options.fileRepository.readJson<AccountStatus | null>(this.options.stateFile, null);
+    if (persisted) {
+      this.status = {
+        ...persisted,
+        connectionState:
+          persisted.connectionState === "logged_out" ? "logged_out" : "idle",
+        isConnected: false,
+        qr: null,
+        qrDataUrl: null,
+        qrUpdatedAt: null,
+        contactCount: this.options.contactStore.count(),
+        updatedAt: nowIso()
+      };
+    } else {
+      await this.persistState();
+    }
+
+    this.initialized = true;
+    this.options.logger.debug({accountId: this.options.accountId}, "Initialized Baileys session");
+  }
+
+  getStatus(): AccountStatus {
+    return {
+      ...this.status,
+      sync: {...this.status.sync}
+    };
+  }
+
+  async connect(): Promise<AccountStatus> {
+    await this.initialize();
+    if (this.disposed) {
+      throw new AppError(500, "INTERNAL_ERROR", "Session is disposed");
+    }
+
+    if (this.socket && ["connecting", "qr", "open"].includes(this.status.connectionState)) {
+      return this.getStatus();
+    }
+
+    this.manualDisconnect = false;
+    this.clearReconnectTimer();
+    await this.patchStatus({
+      connectionState: "connecting",
+      isConnected: false,
+      lastError: null
+    });
+
+    const {state, saveCreds} = await useMultiFileAuthState(this.options.authDir);
+    const waVersion = await getSocketVersion(this.options.logger);
+    const baileyLibLogger = this.options.config.logBaileysEvents
+      ? this.options.logger.child({component: "baileys-lib", accountId: this.options.accountId})
+      : pino({level: "silent"});
+
+    const sock = makeWASocket({
+      auth: state as any,
+      version: waVersion.version as [number, number, number],
+      browser: Browsers.macOS("Chrome"),
+      // Prefer the default web profile for pairing reliability.
+      // Desktop + full-history mode can be less stable on some runtime/protocol combinations.
+      syncFullHistory: false,
+      printQRInTerminal: false,
+      logger: baileyLibLogger as any
+    });
+
+    this.socket = sock;
+    this.bindSocketEvents(sock, saveCreds);
+    this.options.logger.info({accountId: this.options.accountId}, "Started WhatsApp socket connection");
+    return this.getStatus();
+  }
+
+  async disconnect(): Promise<AccountStatus> {
+    await this.initialize();
+    this.manualDisconnect = true;
+    this.clearReconnectTimer();
+    const socket = this.socket;
+    this.socket = null;
+
+    if (socket?.end) {
+      try {
+        socket.end(new Error("Manual disconnect"));
+      } catch (error) {
+        this.options.logger.warn({err: error, accountId: this.options.accountId}, "Socket end failed during disconnect");
+      }
+    }
+
+    await this.patchStatus({
+      connectionState: "close",
+      isConnected: false,
+      qr: null,
+      qrDataUrl: null,
+      qrUpdatedAt: null,
+      lastDisconnectedAt: nowIso()
+    });
+
+    return this.getStatus();
+  }
+
+  async logout(): Promise<AccountStatus> {
+    await this.initialize();
+    this.manualDisconnect = true;
+    this.clearReconnectTimer();
+    const socket = this.socket;
+    this.socket = null;
+
+    try {
+      if (socket?.logout) {
+        await socket.logout();
+      }
+    } catch (error) {
+      this.options.logger.warn({err: error, accountId: this.options.accountId}, "Socket logout failed");
+    }
+
+    try {
+      if (socket?.end) {
+        socket.end(new Error("Manual logout"));
+      }
+    } catch {
+      // ignore end errors during logout
+    }
+
+    await this.options.fileRepository.removeDir(this.options.authDir);
+    await this.options.fileRepository.ensureDir(this.options.authDir);
+
+    await this.patchStatus({
+      connectionState: "logged_out",
+      isConnected: false,
+      qr: null,
+      qrDataUrl: null,
+      qrUpdatedAt: null,
+      lastDisconnectedAt: nowIso(),
+      lastError: null
+    });
+
+    this.options.logger.info({accountId: this.options.accountId}, "Logged out WhatsApp account");
+    return this.getStatus();
+  }
+
+  async syncContacts(): Promise<SyncTriggerResult> {
+    await this.initialize();
+    if (!this.status.isConnected) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const syncPromise = this.ensureSyncRun();
+    const result = await Promise.race([
+      syncPromise.then((sync) => ({kind: "done" as const, sync})),
+      sleep(this.options.config.syncTimeoutMs).then(() => ({kind: "timeout" as const}))
+    ]);
+
+    if (result.kind === "done") {
+      return {
+        httpStatus: 200,
+        sync: result.sync,
+        account: this.getStatus()
+      };
+    }
+
+    return {
+      httpStatus: 202,
+      sync: {...this.status.sync},
+      account: this.getStatus()
+    };
+  }
+
+  listContacts(query: ContactListQuery): ContactListResult {
+    return this.options.contactStore.list(query);
+  }
+
+  getContact(jid: string): ContactRecord | null {
+    return this.options.contactStore.get(jid);
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.clearReconnectTimer();
+    await this.disconnect();
+    this.options.contactStore.dispose();
+  }
+
+  private ensureSyncRun(): Promise<SyncRunStatus> {
+    if (!this.activeSyncPromise) {
+      this.activeSyncPromise = this.performSyncRun()
+        .catch(async (error) => {
+          const completedAt = nowIso();
+          const startedAt = this.status.sync.startedAt;
+          const startMs = startedAt ? Date.parse(startedAt) : Date.now();
+          const sync: SyncRunStatus = {
+            ...this.status.sync,
+            status: "failed",
+            completedAt,
+            durationMs: Date.now() - startMs,
+            error: error instanceof Error ? error.message : "Unknown sync error"
+          };
+          await this.patchStatus({sync});
+          throw error;
+        })
+        .finally(() => {
+          this.activeSyncPromise = null;
+        });
+    }
+
+    return this.activeSyncPromise;
+  }
+
+  private async performSyncRun(): Promise<SyncRunStatus> {
+    const syncRunId = crypto.randomUUID();
+    const startedAt = nowIso();
+    const startMs = Date.now();
+    const baselineEvents = this.contactEventsObserved;
+    let quietSinceMs = Date.now();
+
+    await this.patchStatus({
+      sync: {
+        syncRunId,
+        status: "running",
+        startedAt,
+        completedAt: null,
+        durationMs: null,
+        contactsWritten: this.options.contactStore.count(),
+        eventsObserved: 0,
+        error: null
+      }
+    });
+
+    this.options.logger.info({accountId: this.options.accountId, syncRunId}, "Starting contact sync run");
+
+    while (!this.disposed) {
+      const observed = this.contactEventsObserved;
+      if (observed > baselineEvents) {
+        quietSinceMs = this.lastContactEventAtMs ?? Date.now();
+      }
+
+      const contactsWritten = await this.options.contactStore.flush();
+      const quietForMs = Date.now() - quietSinceMs;
+      const eventsObserved = this.contactEventsObserved - baselineEvents;
+
+      await this.patchStatus({
+        sync: {
+          ...this.status.sync,
+          syncRunId,
+          status: "running",
+          startedAt,
+          completedAt: null,
+          durationMs: Date.now() - startMs,
+          contactsWritten,
+          eventsObserved,
+          error: null
+        }
+      });
+
+      if (!this.options.contactStore.isDirty() && quietForMs >= this.options.config.syncQuietWindowMs) {
+        break;
+      }
+
+      await sleep(250);
+    }
+
+    const finalContactsWritten = await this.options.contactStore.flush();
+    const sync: SyncRunStatus = {
+      syncRunId,
+      status: "completed",
+      startedAt,
+      completedAt: nowIso(),
+      durationMs: Date.now() - startMs,
+      contactsWritten: finalContactsWritten,
+      eventsObserved: this.contactEventsObserved - baselineEvents,
+      error: null
+    };
+
+    await this.patchStatus({sync, contactCount: this.options.contactStore.count()});
+    this.options.logger.info(
+      {
+        accountId: this.options.accountId,
+        syncRunId,
+        durationMs: sync.durationMs,
+        eventsObserved: sync.eventsObserved,
+        contactsWritten: sync.contactsWritten
+      },
+      "Completed contact sync run"
+    );
+
+    return sync;
+  }
+
+  private bindSocketEvents(sock: any, saveCreds: () => Promise<void>): void {
+    sock.ev.on("creds.update", () => {
+      void saveCreds()
+        .then(() => {
+          this.options.logger.debug({accountId: this.options.accountId}, "Saved Baileys credentials");
+        })
+        .catch((error) => {
+          this.options.logger.error({err: error, accountId: this.options.accountId}, "Failed to save Baileys credentials");
+        });
+    });
+
+    sock.ev.on("connection.update", (update: any) => {
+      void this.handleConnectionUpdate(sock, update);
+    });
+
+    sock.ev.on("messaging-history.set", (event: any) => {
+      void this.handleHistorySyncEvent(event);
+    });
+
+    sock.ev.on("contacts.upsert", (contacts: any[]) => {
+      void this.handleContactsEvent("contacts_upsert", "contacts.upsert", contacts);
+    });
+
+    sock.ev.on("contacts.update", (contacts: any[]) => {
+      void this.handleContactsEvent("contacts_update", "contacts.update", contacts);
+    });
+  }
+
+  private async handleConnectionUpdate(sock: any, update: any): Promise<void> {
+    if (sock !== this.socket) {
+      return;
+    }
+
+    const {connection, lastDisconnect, qr} = update ?? {};
+    if (this.options.config.logBaileysEvents) {
+      const payload = this.options.config.logBaileysEventPayloads
+        ? update
+        : {
+            connection,
+            hasQr: Boolean(qr),
+            receivedPendingNotifications: update?.receivedPendingNotifications
+          };
+      this.options.logger.debug(
+        {accountId: this.options.accountId, eventName: "connection.update", payload},
+        "Baileys connection update"
+      );
+    }
+
+    if (typeof qr === "string" && qr.length > 0) {
+      let qrDataUrl: string | null = null;
+      try {
+        qrDataUrl = await generateQrDataUrl(qr);
+      } catch (error) {
+        this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to generate QR image");
+      }
+
+      await this.patchStatus({
+        connectionState: "qr",
+        isConnected: false,
+        qr,
+        qrDataUrl,
+        qrUpdatedAt: nowIso()
+      });
+
+      this.options.logger.info(
+        {accountId: this.options.accountId, qrPresent: true, qrLength: qr.length},
+        "QR code updated for pairing"
+      );
+    }
+
+    if (connection === "connecting") {
+      await this.patchStatus({
+        connectionState: "connecting",
+        isConnected: false
+      });
+      return;
+    }
+
+    if (connection === "open") {
+      this.reconnectAttempts = 0;
+      await this.patchStatus({
+        connectionState: "open",
+        isConnected: true,
+        qr: null,
+        qrDataUrl: null,
+        qrUpdatedAt: null,
+        lastConnectedAt: nowIso(),
+        lastError: null
+      });
+      this.options.logger.info({accountId: this.options.accountId}, "WhatsApp connection opened");
+      return;
+    }
+
+    if (connection === "close") {
+      const disconnectError = lastDisconnect?.error;
+      const boom = disconnectError instanceof Boom ? disconnectError : new Boom(disconnectError);
+      const statusCode = boom.output?.statusCode;
+      const loggedOut = statusCode === DisconnectReason.loggedOut;
+      const disconnectMessage = disconnectError instanceof Error ? disconnectError.message : String(disconnectError ?? "");
+
+      this.socket = null;
+      await this.patchStatus({
+        connectionState: loggedOut ? "logged_out" : "close",
+        isConnected: false,
+        qr: null,
+        qrDataUrl: null,
+        qrUpdatedAt: null,
+        lastDisconnectedAt: nowIso(),
+        lastError: disconnectError ? String(disconnectError) : null
+      });
+
+      if (loggedOut) {
+        this.options.logger.warn(
+          {accountId: this.options.accountId, statusCode, disconnectMessage},
+          "WhatsApp session logged out"
+        );
+        return;
+      }
+
+      if (this.manualDisconnect) {
+        this.options.logger.info(
+          {accountId: this.options.accountId, statusCode, disconnectMessage},
+          "WhatsApp socket closed after manual disconnect"
+        );
+        return;
+      }
+
+      this.options.logger.warn(
+        {accountId: this.options.accountId, statusCode, disconnectMessage},
+        "WhatsApp socket closed unexpectedly"
+      );
+      this.scheduleReconnect();
+    }
+  }
+
+  private async handleHistorySyncEvent(event: any): Promise<void> {
+    const contacts = Array.isArray(event?.contacts) ? event.contacts : [];
+    if (contacts.length === 0) {
+      return;
+    }
+
+    this.recordContactActivity();
+    const result = await this.options.contactStore.upsertRawContacts(contacts, "history_sync");
+    await this.patchStatus({contactCount: result.total});
+    this.logContactEvent("messaging-history.set", contacts.length, result);
+  }
+
+  private async handleContactsEvent(
+    source: ContactRecord["source"],
+    eventName: string,
+    contacts: any[]
+  ): Promise<void> {
+    const list = Array.isArray(contacts) ? contacts : [];
+    if (list.length === 0) {
+      return;
+    }
+
+    this.recordContactActivity();
+    const result = await this.options.contactStore.upsertRawContacts(list, source);
+    await this.patchStatus({contactCount: result.total});
+    this.logContactEvent(eventName, list.length, result);
+  }
+
+  private logContactEvent(eventName: string, inputCount: number, result: {added: number; updated: number; total: number}): void {
+    const logPayload = {
+      accountId: this.options.accountId,
+      eventName,
+      inputCount,
+      added: result.added,
+      updated: result.updated,
+      total: result.total
+    };
+    if (this.options.config.logBaileysEvents) {
+      this.options.logger.debug(logPayload, "Processed contact event");
+    } else {
+      this.options.logger.info(logPayload, "Processed contact event");
+    }
+  }
+
+  private recordContactActivity(): void {
+    this.contactEventsObserved += 1;
+    this.lastContactEventAtMs = Date.now();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.manualDisconnect || this.reconnectTimer) {
+      return;
+    }
+
+    if (this.reconnectAttempts >= 5) {
+      void this.patchStatus({
+        connectionState: "error",
+        lastError: "Reconnect attempts exhausted"
+      });
+      this.options.logger.error({accountId: this.options.accountId}, "Reconnect attempts exhausted");
+      return;
+    }
+
+    const delayMs = Math.min(30_000, 1_000 * (2 ** this.reconnectAttempts));
+    this.reconnectAttempts += 1;
+
+    this.options.logger.warn(
+      {accountId: this.options.accountId, reconnectAttempt: this.reconnectAttempts, delayMs},
+      "Scheduling reconnect"
+    );
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.connect().catch((error) => {
+        this.options.logger.error({err: error, accountId: this.options.accountId}, "Reconnect attempt failed");
+      });
+    }, delayMs);
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private async patchStatus(
+    patch: Partial<AccountStatus> & {sync?: SyncRunStatus}
+  ): Promise<void> {
+    this.status = {
+      ...this.status,
+      ...patch,
+      sync: patch.sync ? {...patch.sync} : this.status.sync,
+      updatedAt: nowIso()
+    };
+
+    if (typeof patch.contactCount === "undefined") {
+      this.status.contactCount = this.options.contactStore.count();
+    }
+
+    await this.persistState();
+  }
+
+  private async persistState(): Promise<void> {
+    this.persistPromise = this.persistPromise
+      .catch(() => undefined)
+      .then(async () => {
+        await this.options.fileRepository.writeJsonAtomic(this.options.stateFile, this.status);
+      });
+
+    await this.persistPromise;
+  }
+}
+
+async function getSocketVersion(logger: Logger): Promise<WaVersionInfo> {
+  if (!waVersionPromise) {
+    waVersionPromise = (async () => {
+      try {
+        const response = await fetchLatestWaWebVersion();
+        if (!response.error) {
+          logger.info(
+            {waVersion: response.version, versionSource: "wa-web", isLatest: response.isLatest},
+            "Resolved WhatsApp Web version for Baileys socket"
+          );
+          return {version: response.version, source: "wa-web", isLatest: response.isLatest};
+        }
+
+        logger.warn({err: response.error}, "Failed to fetch latest WA web version; trying Baileys version fallback");
+      } catch (error) {
+        logger.warn({err: error}, "Failed to fetch latest WA web version; trying Baileys version fallback");
+      }
+
+      try {
+        const response = await fetchLatestBaileysVersion();
+        if (!response.error) {
+          logger.info(
+            {waVersion: response.version, versionSource: "baileys", isLatest: response.isLatest},
+            "Resolved WhatsApp Web version for Baileys socket"
+          );
+          return {version: response.version, source: "baileys", isLatest: response.isLatest};
+        }
+
+        logger.warn({err: response.error}, "Failed to fetch latest Baileys version; using package default socket version");
+      } catch (error) {
+        logger.warn({err: error}, "Failed to fetch latest Baileys version; using package default socket version");
+      }
+
+      // Package default in baileys Defaults is currently [2, 3000, ...]
+      // Keep a conservative fallback so the socket can still start offline.
+      return {version: [2, 3000, 1027934701], source: "default"};
+    })();
+  }
+
+  return waVersionPromise;
+}

@@ -1,0 +1,66 @@
+import {Router} from "express";
+import type {Logger} from "pino";
+import {AppError} from "../errors.js";
+import type {AccountManagerPort} from "../services/accountManager.js";
+import type {ContactListResponse, ContactResponse} from "../types/api.js";
+import {assertValidAccountId} from "../utils/accountId.js";
+import {parseLimit} from "../utils/pagination.js";
+
+interface ContactsRouterDeps {
+  accountManager: AccountManagerPort;
+  logger: Logger;
+}
+
+export function createContactsRouter({accountManager, logger}: ContactsRouterDeps): Router {
+  const router = Router();
+  const routeLogger = logger.child({component: "routes.contacts"});
+
+  router.get("/:accountId/contacts", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const updatedSince = parseUpdatedSince(req.query.updatedSince);
+      routeLogger.debug({accountId, query: req.query}, "Contacts list request");
+      const payload: ContactListResponse = await accountManager.listContacts(accountId, {
+        q: typeof req.query.q === "string" ? req.query.q : undefined,
+        limit: parseLimit(req.query.limit),
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        updatedSince
+      });
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:accountId/contacts/:jid", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const jid = decodeURIComponent(req.params.jid);
+      routeLogger.debug({accountId, jid}, "Contact fetch request");
+      const item = await accountManager.getContact(accountId, jid);
+      const payload: ContactResponse = {item};
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}
+
+function parseUpdatedSince(value: unknown): string | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new AppError(400, "BAD_REQUEST", "Query param 'updatedSince' must be an ISO date string");
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new AppError(400, "BAD_REQUEST", "Query param 'updatedSince' must be an ISO date string");
+  }
+
+  return date.toISOString();
+}

@@ -1,0 +1,148 @@
+import pino from "pino";
+import request from "supertest";
+import {createApp} from "../src/app.js";
+import type {AppConfig} from "../src/config.js";
+import type {AccountManagerPort} from "../src/services/accountManager.js";
+import type {AccountStatus, ContactListResult, ContactRecord} from "../src/types/domain.js";
+import type {SyncTriggerResult} from "../src/services/baileysSession.js";
+import {describeIfSocketTestsEnabled} from "./apiHelpers.js";
+
+function sampleStatus(): AccountStatus {
+  const now = new Date().toISOString();
+  return {
+    accountId: "acct1",
+    createdAt: now,
+    connectionState: "idle",
+    isConnected: false,
+    qr: null,
+    qrDataUrl: null,
+    qrUpdatedAt: null,
+    lastConnectedAt: null,
+    lastDisconnectedAt: null,
+    lastError: null,
+    contactCount: 0,
+    sync: {
+      syncRunId: null,
+      status: "idle",
+      startedAt: null,
+      completedAt: null,
+      durationMs: null,
+      contactsWritten: 0,
+      eventsObserved: 0,
+      error: null
+    },
+    updatedAt: now
+  };
+}
+
+function sampleContact(): ContactRecord {
+  return {
+    accountId: "acct1",
+    jid: "123@s.whatsapp.net",
+    phoneNumber: "123",
+    displayName: "Alice",
+    notify: "Alice",
+    verifiedName: null,
+    isBusiness: false,
+    isGroup: false,
+    isMe: false,
+    updatedAt: new Date().toISOString(),
+    source: "contacts_upsert"
+  };
+}
+
+function sampleContactList(): ContactListResult {
+  return {
+    items: [sampleContact()],
+    page: {nextCursor: null, limit: 50, total: 1}
+  };
+}
+
+function sampleSyncResult(): SyncTriggerResult {
+  return {
+    httpStatus: 200,
+    sync: sampleStatus().sync,
+    account: sampleStatus()
+  };
+}
+
+function testConfig(): AppConfig {
+  return {
+    nodeEnv: "test",
+    port: 3000,
+    apiKey: "secret",
+    corsOrigin: "*",
+    dataDir: "/tmp/test",
+    storeWriteMs: 10_000,
+    syncQuietWindowMs: 2_000,
+    syncTimeoutMs: 30_000,
+    logLevel: "silent",
+    logPretty: false,
+    logHttpBody: false,
+    logBaileysEvents: false,
+    logBaileysEventPayloads: false,
+    logFile: null,
+    logRedactSensitive: true
+  };
+}
+
+function fakeManager(): jest.Mocked<AccountManagerPort> {
+  const status = sampleStatus();
+  return {
+    initialize: jest.fn().mockResolvedValue(undefined),
+    listAccounts: jest.fn().mockResolvedValue([]),
+    ensureAccount: jest.fn().mockResolvedValue(status),
+    getStatus: jest.fn().mockResolvedValue(status),
+    connect: jest.fn().mockResolvedValue(status),
+    disconnect: jest.fn().mockResolvedValue(status),
+    logout: jest.fn().mockResolvedValue(status),
+    syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
+    listContacts: jest.fn().mockResolvedValue(sampleContactList()),
+    getContact: jest.fn().mockResolvedValue(sampleContact()),
+    shutdown: jest.fn().mockResolvedValue(undefined)
+  };
+}
+
+describeIfSocketTestsEnabled("API app (Supertest)", () => {
+  it("serves health without API key", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+    const res = await request(app).get("/health");
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+  });
+
+  it("rejects protected routes without API key", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+    const res = await request(app).get("/accounts");
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe("UNAUTHORIZED");
+  });
+
+  it("supports account and contact endpoints with API key", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const headers = {"x-api-key": "secret"};
+    const ensureRes = await request(app).put("/accounts/acct1").set(headers);
+    expect(ensureRes.status).toBe(200);
+    expect(manager.ensureAccount).toHaveBeenCalledWith("acct1");
+
+    const statusRes = await request(app).get("/accounts/acct1/status").set(headers);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.headers["x-request-id"]).toBeTruthy();
+
+    const syncRes = await request(app).post("/accounts/acct1/sync").set(headers);
+    expect(syncRes.status).toBe(200);
+    expect(manager.syncContacts).toHaveBeenCalledWith("acct1");
+
+    const listRes = await request(app).get("/accounts/acct1/contacts?q=alice&limit=50").set(headers);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.items).toHaveLength(1);
+
+    const oneRes = await request(app).get("/accounts/acct1/contacts/123%40s.whatsapp.net").set(headers);
+    expect(oneRes.status).toBe(200);
+    expect(oneRes.body.item.jid).toBe("123@s.whatsapp.net");
+  });
+});

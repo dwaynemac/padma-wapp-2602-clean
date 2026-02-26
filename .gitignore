@@ -1,0 +1,8 @@
+node_modules/
+data/
+.env
+.idea/
+output/
+logs/
+dist/
+coverage/
