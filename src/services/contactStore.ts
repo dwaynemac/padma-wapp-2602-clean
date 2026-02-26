@@ -21,6 +21,7 @@ export interface ContactActivityPatch {
   lastMessagePreview: string | null;
   lastMessageType: string | null;
   lastMessageFromMe: boolean | null;
+  bestEffortDisplayName?: string | null;
 }
 
 interface ContactStoreOptions {
@@ -106,6 +107,17 @@ export class ContactStore {
         lastMessageType: activity.lastMessageType,
         lastMessageFromMe: activity.lastMessageFromMe
       };
+
+      if (
+        activity.bestEffortDisplayName
+        && !existing.isGroup
+        && !existing.displayName
+        && !existing.notify
+        && !existing.verifiedName
+      ) {
+        next.displayName = activity.bestEffortDisplayName;
+        next.updatedAt = nowIso();
+      }
 
       this.contacts.set(existing.jid, next);
       updated += 1;

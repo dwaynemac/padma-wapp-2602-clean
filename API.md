@@ -160,6 +160,8 @@ Notes:
 
 - Results are ordered by latest observed chat activity first (`lastActivityAt` descending), then by name.
 - Contact IDs may be phone JIDs or LIDs depending on WhatsApp/Baileys account state.
+- `displayName` may be best-effort inferred from inbound sender metadata (for example `pushName`) when contact sync did not provide a name.
+- `notify` and `verifiedName` remain contact-event-derived fields; the response schema is unchanged.
 
 Query params:
 
@@ -277,3 +279,4 @@ Troubleshooting:
 
 - `/web-client/` should be public (no API key required).
 - If your browser shows `{"error":"unauthorized"}`, verify you are hitting this server by checking `GET /health` returns `service: "wapp-contacts-api"`.
+- For Railway deployments, `/health` is the expected healthcheck endpoint and a persistent volume is required to retain WhatsApp auth/session/contact/message cache data across redeploys.

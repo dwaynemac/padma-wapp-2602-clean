@@ -112,6 +112,58 @@ asdf exec npm run build
 asdf exec npm start
 ```
 
+## Railway Deployment (Dockerfile)
+
+This repository includes a Railway-ready `Dockerfile` and `railway.json` so Railway uses the Docker build path and checks `/health`.
+
+### Prerequisites
+
+- Railway project and service created
+- This repository connected to the Railway service
+- Railway detects `Dockerfile` (or uses the included `railway.json` config-as-code)
+
+### Railway Variables
+
+Required:
+
+- `API_KEY=<strong secret>`
+- `NODE_ENV=production`
+- `DATA_DIR=/data`
+
+Recommended:
+
+- `CORS_ORIGIN=<your CRM/web client origin>`
+- `LOG_LEVEL=info` (optional; production already defaults to `info`)
+
+Do not set:
+
+- `PORT` (Railway injects this automatically and uses it for networking/health checks)
+
+### Railway Volume (Required for Persistent WhatsApp State)
+
+Attach one Railway Volume to this service and mount it at:
+
+- `/data`
+
+With `DATA_DIR=/data`, this preserves across redeploys/restarts:
+
+- WhatsApp auth/session state (`auth/`)
+- contact cache (`contacts.json`)
+- read-only message cache (`messages.json`)
+
+Without a volume, the service will still run, but WhatsApp pairing/auth and caches will be lost on restart/redeploy.
+
+### Healthcheck
+
+- Healthcheck path: `/health` (configured in `railway.json`)
+- The app already listens on the Railway-injected `PORT` via `process.env.PORT`
+
+### Runtime Notes on Railway
+
+- v1 behavior still applies: accounts are not auto-connected on startup
+- Reconnect/pairing can reuse persisted auth only if the volume is mounted correctly at `/data`
+- In production, logs go to stdout by default (`LOG_FILE` defaults to `null`)
+
 ## Environment Variables
 
 Required:
@@ -211,6 +263,8 @@ Tests cover:
 
 - Baileys behavior depends on WhatsApp Web protocol changes.
 - Contact availability is event-driven; the sync endpoint now triggers a Baileys app-state resync and then stabilizes/snapshots the cached contacts (there is no direct “fetch all contacts” RPC).
+- Contact names are primarily populated from WhatsApp/Baileys contact events; when those names are missing, the server may best-effort backfill `displayName` from inbound sender metadata (for example `pushName`) while preserving `notify`/`verifiedName`.
+- Some contacts may still appear as phone numbers only if no eligible inbound message metadata has been seen for that contact.
 - Sessions are not auto-connected on server startup in v1.
 - Running on Node <20 is unsupported for this project (Baileys runtime/handshake failures are likely).
 

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+logs/
+coverage/
+
+.env
+.git/
+.idea/
+.DS_Store
+*.log
+

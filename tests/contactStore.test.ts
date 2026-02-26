@@ -25,6 +25,7 @@ describe("ContactStore", () => {
   });
 
   afterEach(async () => {
+    await store.flush();
     store.dispose();
     await fs.rm(tempDir, {recursive: true, force: true});
   });
@@ -90,5 +91,115 @@ describe("ContactStore", () => {
       "22222@s.whatsapp.net",
       "11111@s.whatsapp.net"
     ]);
+  });
+
+  it("backfills displayName from message activity when contact has no name fields", async () => {
+    await store.upsertRawContacts([{id: "33333@s.whatsapp.net"}], "contacts_upsert");
+    const before = store.get("33333@s.whatsapp.net");
+
+    expect(before).not.toBeNull();
+    expect(before?.displayName).toBeNull();
+    expect(before?.notify).toBeNull();
+    expect(before?.verifiedName).toBeNull();
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    store.applyMessageActivities([
+      {
+        jid: "33333@s.whatsapp.net",
+        lastActivityAt: "2026-02-26T12:00:00.000Z",
+        lastMessagePreview: "hello",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false,
+        bestEffortDisplayName: "Alice Push"
+      }
+    ]);
+    await store.flush();
+
+    const after = store.get("33333@s.whatsapp.net");
+    expect(after?.displayName).toBe("Alice Push");
+    expect(after?.notify).toBeNull();
+    expect(after?.verifiedName).toBeNull();
+    expect(after?.updatedAt).not.toBe(before?.updatedAt);
+  });
+
+  it("does not overwrite notify/displayName with best-effort backfill", async () => {
+    await store.upsertRawContacts([{id: "44444@s.whatsapp.net", notify: "Real Name"}], "contacts_upsert");
+    const before = store.get("44444@s.whatsapp.net");
+
+    expect(before?.displayName).toBe("Real Name");
+    expect(before?.notify).toBe("Real Name");
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    store.applyMessageActivities([
+      {
+        jid: "44444@s.whatsapp.net",
+        lastActivityAt: "2026-02-26T12:05:00.000Z",
+        lastMessagePreview: "new msg",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false,
+        bestEffortDisplayName: "Wrong Name"
+      }
+    ]);
+    await store.flush();
+
+    const after = store.get("44444@s.whatsapp.net");
+    expect(after?.displayName).toBe("Real Name");
+    expect(after?.notify).toBe("Real Name");
+    expect(after?.updatedAt).toBe(before?.updatedAt);
+  });
+
+  it("does not overwrite an existing displayName when notify is missing", async () => {
+    await store.upsertRawContacts([{id: "55555@s.whatsapp.net", name: "Profile Name"}], "contacts_upsert");
+    const before = store.get("55555@s.whatsapp.net");
+
+    expect(before?.displayName).toBe("Profile Name");
+    expect(before?.notify).toBeNull();
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    store.applyMessageActivities([
+      {
+        jid: "55555@s.whatsapp.net",
+        lastActivityAt: "2026-02-26T12:07:00.000Z",
+        lastMessagePreview: "new msg",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false,
+        bestEffortDisplayName: "Wrong Push Name"
+      }
+    ]);
+    await store.flush();
+
+    const after = store.get("55555@s.whatsapp.net");
+    expect(after?.displayName).toBe("Profile Name");
+    expect(after?.notify).toBeNull();
+    expect(after?.updatedAt).toBe(before?.updatedAt);
+  });
+
+  it("does not backfill group contact names from message activity", async () => {
+    await store.upsertRawContacts([{id: "12345-67890@g.us"}], "contacts_upsert");
+    const before = store.get("12345-67890@g.us");
+
+    expect(before?.isGroup).toBe(true);
+    expect(before?.displayName).toBeNull();
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    store.applyMessageActivities([
+      {
+        jid: "12345-67890@g.us",
+        lastActivityAt: "2026-02-26T12:10:00.000Z",
+        lastMessagePreview: "group msg",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false,
+        bestEffortDisplayName: "Participant Name"
+      }
+    ]);
+    await store.flush();
+
+    const after = store.get("12345-67890@g.us");
+    expect(after?.displayName).toBeNull();
+    expect(after?.updatedAt).toBe(before?.updatedAt);
   });
 });

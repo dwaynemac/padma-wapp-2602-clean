@@ -10,6 +10,7 @@ import {FileRepository} from "./fileRepository.js";
 
 const MAX_MESSAGES_PER_CHAT = 120;
 const MAX_PREVIEW_LENGTH = 240;
+const MAX_BEST_EFFORT_NAME_LENGTH = 120;
 
 interface PersistedMessageStore {
   chats: Record<string, ConversationMessageRecord[]>;
@@ -22,6 +23,7 @@ export interface MessageActivityPatch {
   lastMessagePreview: string | null;
   lastMessageType: string;
   lastMessageFromMe: boolean;
+  bestEffortDisplayName?: string | null;
 }
 
 export interface MessageUpsertResult {
@@ -114,6 +116,10 @@ export class MessageStore {
       if (!parsed) {
         continue;
       }
+      const bestEffortDisplayName = extractBestEffortSenderName(rawMessage, {
+        chatJid: parsed.chatJid,
+        fromMe: parsed.fromMe
+      });
 
       const list = this.messagesByChat.get(parsed.chatJid) || [];
       const existingIndex = list.findIndex((item) => item.messageId === parsed.messageId);
@@ -132,14 +138,33 @@ export class MessageStore {
       this.messagesByChat.set(parsed.chatJid, list);
 
       const prev = latestByChat.get(parsed.chatJid);
-      if (!prev || Date.parse(parsed.timestamp) >= Date.parse(prev.lastActivityAt)) {
+      if (!prev) {
         latestByChat.set(parsed.chatJid, {
           jid: parsed.chatJid,
           lastActivityAt: parsed.timestamp,
           lastMessagePreview: parsed.text,
           lastMessageType: parsed.messageType,
-          lastMessageFromMe: parsed.fromMe
+          lastMessageFromMe: parsed.fromMe,
+          ...(bestEffortDisplayName ? {bestEffortDisplayName} : {})
         });
+        continue;
+      }
+
+      if (Date.parse(parsed.timestamp) >= Date.parse(prev.lastActivityAt)) {
+        const nextBestEffortDisplayName = bestEffortDisplayName ?? prev.bestEffortDisplayName;
+        latestByChat.set(parsed.chatJid, {
+          jid: parsed.chatJid,
+          lastActivityAt: parsed.timestamp,
+          lastMessagePreview: parsed.text,
+          lastMessageType: parsed.messageType,
+          lastMessageFromMe: parsed.fromMe,
+          ...(nextBestEffortDisplayName ? {bestEffortDisplayName: nextBestEffortDisplayName} : {})
+        });
+        continue;
+      }
+
+      if (bestEffortDisplayName && !prev.bestEffortDisplayName) {
+        latestByChat.set(parsed.chatJid, {...prev, bestEffortDisplayName});
       }
     }
 
@@ -286,6 +311,58 @@ function normalizeConversationMessage(
     messageType: preview.messageType,
     source
   };
+}
+
+function extractBestEffortSenderName(
+  rawMessage: unknown,
+  context: {chatJid: string; fromMe: boolean}
+): string | null {
+  if (context.fromMe || !context.chatJid.endsWith("@s.whatsapp.net")) {
+    return null;
+  }
+
+  if (!rawMessage || typeof rawMessage !== "object") {
+    return null;
+  }
+
+  const raw = rawMessage as Record<string, unknown>;
+  const candidates = [raw.pushName, raw.verifiedBizName, raw.verifiedName, raw.notify];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeBestEffortSenderName(candidate, context.chatJid);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return null;
+}
+
+function normalizeBestEffortSenderName(value: unknown, chatJid: string): string | null {
+  const candidate = asTrimmedString(value);
+  if (!candidate) {
+    return null;
+  }
+
+  if (candidate.length > MAX_BEST_EFFORT_NAME_LENGTH) {
+    return null;
+  }
+
+  if (/^\d+$/.test(candidate)) {
+    return null;
+  }
+
+  const lower = candidate.toLowerCase();
+  if (lower.includes("@s.whatsapp.net") || lower.includes("@g.us")) {
+    return null;
+  }
+
+  const chatLocalPart = chatJid.split("@")[0]?.trim().toLowerCase();
+  if (chatLocalPart && lower === chatLocalPart) {
+    return null;
+  }
+
+  return candidate;
 }
 
 function extractTimestampIso(value: unknown): string | null {
