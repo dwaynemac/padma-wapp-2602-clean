@@ -23,6 +23,7 @@ import type {
 import {nowIso, sleep} from "../utils/time.js";
 import {ContactStore} from "./contactStore.js";
 import {FileRepository} from "./fileRepository.js";
+import {JidMappingStore} from "./jidMappingStore.js";
 import {MessageStore} from "./messageStore.js";
 import {generateQrDataUrl} from "./qrService.js";
 
@@ -54,6 +55,7 @@ interface BaileysSessionOptions {
   config: AppConfig;
   logger: Logger;
   fileRepository: FileRepository;
+  jidMappingStore: JidMappingStore;
   contactStore: ContactStore;
   messageStore: MessageStore;
 }
@@ -104,6 +106,7 @@ export class BaileysSession {
       return;
     }
 
+    await this.options.jidMappingStore.load();
     await this.options.contactStore.load();
     await this.options.messageStore.load();
     this.status.contactCount = this.options.contactStore.count();
@@ -289,7 +292,9 @@ export class BaileysSession {
     this.disposed = true;
     this.clearReconnectTimer();
     await this.disconnect();
+    await this.options.jidMappingStore.flush().catch(() => undefined);
     await this.options.messageStore.flush().catch(() => undefined);
+    this.options.jidMappingStore.dispose();
     this.options.contactStore.dispose();
     this.options.messageStore.dispose();
   }
@@ -373,6 +378,9 @@ export class BaileysSession {
     }
 
     const finalContactsWritten = await this.options.contactStore.flush();
+    await this.options.jidMappingStore.flush().catch((error) => {
+      this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush JID mapping store at sync completion");
+    });
     await this.options.messageStore.flush().catch((error) => {
       this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush message store at sync completion");
     });
@@ -423,6 +431,10 @@ export class BaileysSession {
 
     sock.ev.on("messages.upsert", (event: any) => {
       void this.handleMessagesUpsertEvent(event);
+    });
+
+    sock.ev.on("lid-mapping.update", (event: {lid?: string; pn?: string}) => {
+      this.handleLidMappingUpdateEvent(event);
     });
 
     sock.ev.on("contacts.upsert", (contacts: any[]) => {
@@ -603,7 +615,30 @@ export class BaileysSession {
     eventName: string,
     messages: any[]
   ): Promise<void> {
-    const result = await this.options.messageStore.upsertRawMessages(messages, source);
+    const result = await this.options.messageStore.upsertRawMessages(messages, source, {
+      lookupPnForLid: async (lid) => {
+        const socket = this.socket;
+        const map = socket?.signalRepository?.lidMapping;
+        if (!map || typeof map.getPNForLID !== "function") {
+          return null;
+        }
+
+        try {
+          const pn = await map.getPNForLID(lid);
+          if (typeof pn === "string" && pn.trim()) {
+            this.options.jidMappingStore.rememberPair(lid, pn, "signal_repository");
+            this.options.logger.debug({accountId: this.options.accountId, lid}, "Resolved PN from Baileys LID cache");
+            return pn;
+          }
+
+          this.options.logger.debug({accountId: this.options.accountId, lid}, "Baileys LID cache miss");
+          return null;
+        } catch (error) {
+          this.options.logger.debug({err: error, accountId: this.options.accountId, lid}, "Baileys LID cache lookup failed");
+          return null;
+        }
+      }
+    });
     if (result.latestActivities.length > 0) {
       const contactActivityResult = this.options.contactStore.applyMessageActivities(result.latestActivities);
       if (contactActivityResult.updated > 0) {
@@ -639,6 +674,16 @@ export class BaileysSession {
   private recordContactActivity(): void {
     this.contactEventsObserved += 1;
     this.lastContactEventAtMs = Date.now();
+  }
+
+  private handleLidMappingUpdateEvent(event: {lid?: string; pn?: string} | null | undefined): void {
+    const lid = typeof event?.lid === "string" ? event.lid : "";
+    const pn = typeof event?.pn === "string" ? event.pn : "";
+    if (!lid || !pn) {
+      return;
+    }
+
+    this.options.jidMappingStore.rememberPair(lid, pn, "lid_mapping_event");
   }
 
   private scheduleReconnect(): void {

@@ -159,7 +159,8 @@ Read normalized cached contacts.
 Notes:
 
 - Results are ordered by latest observed chat activity first (`lastActivityAt` descending), then by name.
-- Contact IDs may be phone JIDs or LIDs depending on WhatsApp/Baileys account state.
+- The server attempts to normalize recoverable LID contacts/chats to PN JIDs (`@s.whatsapp.net`) using message key `*Alt` fields and cached mappings.
+- Unresolved contacts may still appear as LIDs when no reliable mapping is available yet.
 - `displayName` may be best-effort inferred from inbound sender metadata (for example `pushName`) when contact sync did not provide a name.
 - `notify` and `verifiedName` remain contact-event-derived fields; the response schema is unchanged.
 
@@ -203,7 +204,9 @@ Response:
 
 ### `GET /accounts/:accountId/contacts/:jid`
 
-Get one cached contact by exact JID.
+Get one cached contact by JID.
+
+The server accepts the canonical PN JID or a mapped LID alias and resolves to the cached canonical record when possible.
 
 Use URL encoding for special characters, e.g.:
 
@@ -218,6 +221,7 @@ Notes:
 - Returns the latest messages in chronological order (oldest to newest within the returned page).
 - This endpoint reads the local cache only; it does not fetch messages on demand from WhatsApp.
 - The cache is populated from history sync and incoming `messages.upsert` events while the account is connected.
+- The server accepts the canonical PN JID or a mapped LID alias and reads across known aliases in the local cache.
 
 Query params:
 

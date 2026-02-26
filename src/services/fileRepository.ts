@@ -7,6 +7,7 @@ export interface AccountPaths {
   baseDir: string;
   authDir: string;
   contactsFile: string;
+  jidMappingsFile: string;
   messagesFile: string;
   stateFile: string;
 }
@@ -20,6 +21,7 @@ export class FileRepository {
       baseDir,
       authDir: path.join(baseDir, "auth"),
       contactsFile: path.join(baseDir, "contacts.json"),
+      jidMappingsFile: path.join(baseDir, "jid-mappings.json"),
       messagesFile: path.join(baseDir, "messages.json"),
       stateFile: path.join(baseDir, "state.json")
     };

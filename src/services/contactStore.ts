@@ -3,6 +3,7 @@ import type {ContactListQuery, ContactListResult, ContactRecord} from "../types/
 import {decodeOffsetCursor, encodeOffsetCursor} from "../utils/pagination.js";
 import {nowIso} from "../utils/time.js";
 import {FileRepository} from "./fileRepository.js";
+import {JidMappingStore, isLidJid, isPnUserJid, normalizePnUserJid} from "./jidMappingStore.js";
 
 interface PersistedContactStore {
   items: ContactRecord[];
@@ -28,6 +29,7 @@ interface ContactStoreOptions {
   accountId: string;
   contactsFile: string;
   fileRepository: FileRepository;
+  jidMappingStore?: JidMappingStore;
   logger: Logger;
   storeWriteMs: number;
 }
@@ -76,7 +78,7 @@ export class ContactStore {
   }
 
   get(jid: string): ContactRecord | null {
-    const record = this.contacts.get(jid);
+    const record = this.findByAliasJid(jid);
     return record ? cloneContact(record) : null;
   }
 
@@ -84,8 +86,8 @@ export class ContactStore {
     let updated = 0;
 
     for (const activity of activities) {
-      const direct = this.contacts.get(activity.jid);
-      const existing = direct ?? this.findByPhoneNumberJid(activity.jid);
+      const canonicalJid = this.options.jidMappingStore?.canonicalizeAnyJid(activity.jid) || activity.jid;
+      const existing = this.findByAliasJid(canonicalJid) ?? this.findByAliasJid(activity.jid) ?? this.findByPhoneNumberJid(canonicalJid);
       if (!existing) {
         continue;
       }
@@ -190,19 +192,53 @@ export class ContactStore {
     let updated = 0;
 
     for (const rawContact of rawContacts) {
-      const normalized = normalizeContact(this.options.accountId, rawContact, source, this.contacts.get(contactId(rawContact) || ""));
+      const rawId = contactId(rawContact);
+      if (!rawId) {
+        continue;
+      }
+
+      if (isLidJid(rawId)) {
+        const rawPhoneNumber = extractRawPhoneNumber(rawContact);
+        if (rawPhoneNumber) {
+          this.options.jidMappingStore?.rememberPair(rawId, rawPhoneNumber, "contact_phone_number");
+        }
+      }
+
+      const existingRecords = this.findExistingContactsForRaw(rawContact, rawId);
+      const existingForNormalize = this.pickExistingForNormalize(existingRecords, rawId);
+      const normalized = normalizeContact(
+        this.options.accountId,
+        rawContact,
+        source,
+        existingForNormalize || undefined,
+        this.options.jidMappingStore
+      );
       if (!normalized) {
         continue;
       }
 
-      const existing = this.contacts.get(normalized.jid);
-      if (existing) {
+      if (existingRecords.length > 0) {
         updated += 1;
       } else {
         added += 1;
       }
 
-      this.contacts.set(normalized.jid, existing ? mergeContacts(existing, normalized) : normalized);
+      let mergedExisting = existingRecords.find((record) => record.jid === normalized.jid) || null;
+      for (const record of existingRecords) {
+        if (record.jid === normalized.jid) {
+          continue;
+        }
+
+        mergedExisting = mergedExisting ? mergeContacts(mergedExisting, record) : record;
+      }
+
+      for (const record of existingRecords) {
+        if (record.jid !== normalized.jid) {
+          this.contacts.delete(record.jid);
+        }
+      }
+
+      this.contacts.set(normalized.jid, mergedExisting ? mergeContacts(mergedExisting, normalized) : normalized);
     }
 
     if (added > 0 || updated > 0) {
@@ -263,6 +299,98 @@ export class ContactStore {
     return null;
   }
 
+  private findByAliasJid(jid: string): ContactRecord | null {
+    const trimmed = typeof jid === "string" ? jid.trim() : "";
+    if (!trimmed) {
+      return null;
+    }
+
+    const mappingStore = this.options.jidMappingStore;
+    if (mappingStore && isLidJid(trimmed)) {
+      const mappedPn = mappingStore.getPnForLid(trimmed);
+      if (mappedPn) {
+        const canonical = this.contacts.get(mappedPn);
+        if (canonical) {
+          return canonical;
+        }
+      }
+    }
+
+    const direct = this.contacts.get(trimmed);
+    if (direct) {
+      return direct;
+    }
+
+    if (mappingStore && isPnUserJid(trimmed)) {
+      for (const lid of mappingStore.getLidsForPn(trimmed)) {
+        const alias = this.contacts.get(lid);
+        if (alias) {
+          return alias;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private findExistingContactsForRaw(rawContact: unknown, rawId: string): ContactRecord[] {
+    const keys = new Set<string>([rawId]);
+    const mappingStore = this.options.jidMappingStore;
+
+    if (mappingStore) {
+      if (isLidJid(rawId)) {
+        const mappedPn = mappingStore.getPnForLid(rawId);
+        if (mappedPn) {
+          keys.add(mappedPn);
+        }
+      }
+
+      const rawPhoneNumber = extractRawPhoneNumber(rawContact);
+      const pnFromPhone = rawPhoneNumber ? normalizePnUserJid(rawPhoneNumber) : null;
+      if (pnFromPhone) {
+        keys.add(pnFromPhone);
+      }
+
+      for (const key of [...keys]) {
+        if (!isPnUserJid(key)) {
+          continue;
+        }
+        for (const lid of mappingStore.getLidsForPn(key)) {
+          keys.add(lid);
+        }
+      }
+    }
+
+    const records: ContactRecord[] = [];
+    for (const key of keys) {
+      const record = this.contacts.get(key);
+      if (record && !records.some((item) => item.jid === record.jid)) {
+        records.push(record);
+      }
+    }
+
+    return records;
+  }
+
+  private pickExistingForNormalize(existingRecords: ContactRecord[], rawId: string): ContactRecord | null {
+    if (existingRecords.length === 0) {
+      return null;
+    }
+
+    const mappingStore = this.options.jidMappingStore;
+    if (mappingStore && isLidJid(rawId)) {
+      const mappedPn = mappingStore.getPnForLid(rawId);
+      if (mappedPn) {
+        const canonical = existingRecords.find((record) => record.jid === mappedPn);
+        if (canonical) {
+          return canonical;
+        }
+      }
+    }
+
+    return existingRecords.find((record) => record.jid === rawId) || existingRecords[0];
+  }
+
   private scheduleFlush(): void {
     if (this.flushTimer) {
       return;
@@ -295,10 +423,11 @@ export function normalizeContact(
   accountId: string,
   rawContact: unknown,
   source: ContactRecord["source"],
-  existing?: ContactRecord
+  existing?: ContactRecord,
+  jidMappingStore?: JidMappingStore
 ): ContactRecord | null {
-  const jid = contactId(rawContact);
-  if (!jid) {
+  const rawJid = contactId(rawContact);
+  if (!rawJid) {
     return null;
   }
 
@@ -311,12 +440,15 @@ export function normalizeContact(
       : typeof raw.verifiedBizName === "string"
         ? raw.verifiedBizName
         : null;
+  const rawPhoneNumber = normalizeString(raw.phoneNumber);
+  const mappedContactJid = canonicalizeContactJid(rawJid, rawPhoneNumber, jidMappingStore);
+  const jid = mappedContactJid || rawJid;
   const jidPrefix = jid.includes("@") ? jid.split("@")[0] : jid;
 
   return {
     accountId,
     jid,
-    phoneNumber: normalizeString(raw.phoneNumber) ?? (jidPrefix && /^\d+$/.test(jidPrefix) ? jidPrefix : existing?.phoneNumber ?? null),
+    phoneNumber: rawPhoneNumber ?? (jidPrefix && /^\d+$/.test(jidPrefix) ? jidPrefix : existing?.phoneNumber ?? null),
     displayName: rawName ?? rawNotify ?? rawVerified ?? existing?.displayName ?? null,
     notify: rawNotify ?? existing?.notify ?? null,
     verifiedName: rawVerified ?? existing?.verifiedName ?? null,
@@ -339,6 +471,31 @@ function normalizeString(value: unknown): string | null {
 
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
+}
+
+function extractRawPhoneNumber(rawContact: unknown): string | null {
+  if (!rawContact || typeof rawContact !== "object") {
+    return null;
+  }
+
+  return normalizeString((rawContact as Record<string, unknown>).phoneNumber);
+}
+
+function canonicalizeContactJid(jid: string, rawPhoneNumber: string | null, jidMappingStore?: JidMappingStore): string | null {
+  if (!jidMappingStore) {
+    return null;
+  }
+
+  if (!isLidJid(jid)) {
+    return null;
+  }
+
+  const pnFromContact = rawPhoneNumber ? normalizePnUserJid(rawPhoneNumber) : null;
+  if (pnFromContact) {
+    return pnFromContact;
+  }
+
+  return jidMappingStore.getPnForLid(jid);
 }
 
 function mergeContacts(existing: ContactRecord, incoming: ContactRecord): ContactRecord {

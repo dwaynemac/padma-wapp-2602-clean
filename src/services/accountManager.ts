@@ -12,6 +12,7 @@ import type {
 } from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {ContactStore} from "./contactStore.js";
+import {JidMappingStore} from "./jidMappingStore.js";
 import {MessageStore} from "./messageStore.js";
 import {BaileysSession, type SyncTriggerResult} from "./baileysSession.js";
 import {FileRepository} from "./fileRepository.js";
@@ -161,10 +162,18 @@ export class AccountManager implements AccountManagerPort {
     }
 
     await this.fileRepository.ensureAccountDirectories(this.config.dataDir, normalizedAccountId);
+    const jidMappingStore = new JidMappingStore({
+      accountId: normalizedAccountId,
+      jidMappingsFile: paths.jidMappingsFile,
+      fileRepository: this.fileRepository,
+      logger: this.logger.child({component: "jid-mappings", accountId: normalizedAccountId}),
+      storeWriteMs: this.config.storeWriteMs
+    });
     const contactStore = new ContactStore({
       accountId: normalizedAccountId,
       contactsFile: paths.contactsFile,
       fileRepository: this.fileRepository,
+      jidMappingStore,
       logger: this.logger.child({component: "contacts", accountId: normalizedAccountId}),
       storeWriteMs: this.config.storeWriteMs
     });
@@ -172,6 +181,7 @@ export class AccountManager implements AccountManagerPort {
       accountId: normalizedAccountId,
       messagesFile: paths.messagesFile,
       fileRepository: this.fileRepository,
+      jidMappingStore,
       logger: this.logger.child({component: "messages", accountId: normalizedAccountId}),
       storeWriteMs: this.config.storeWriteMs
     });
@@ -183,6 +193,7 @@ export class AccountManager implements AccountManagerPort {
       config: this.config,
       logger: this.logger.child({component: "account", accountId: normalizedAccountId}),
       fileRepository: this.fileRepository,
+      jidMappingStore,
       contactStore,
       messageStore
     });

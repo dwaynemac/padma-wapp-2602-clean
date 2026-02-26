@@ -149,6 +149,7 @@ With `DATA_DIR=/data`, this preserves across redeploys/restarts:
 
 - WhatsApp auth/session state (`auth/`)
 - contact cache (`contacts.json`)
+- LID-to-PN mapping cache (`jid-mappings.json`)
 - read-only message cache (`messages.json`)
 
 Without a volume, the service will still run, but WhatsApp pairing/auth and caches will be lost on restart/redeploy.
@@ -199,6 +200,7 @@ Per account (`DATA_DIR/accounts/<accountId>/`):
 
 - `auth/` Baileys multi-file auth state
 - `contacts.json` normalized cached contacts
+- `jid-mappings.json` best-effort persisted LID<->PN mappings used for canonicalization/alias lookups
 - `messages.json` bounded read-only message cache (recent messages per chat)
 - `state.json` persisted status/sync metadata
 
@@ -263,8 +265,11 @@ Tests cover:
 
 - Baileys behavior depends on WhatsApp Web protocol changes.
 - Contact availability is event-driven; the sync endpoint now triggers a Baileys app-state resync and then stabilizes/snapshots the cached contacts (there is no direct “fetch all contacts” RPC).
+- The server best-effort canonicalizes recoverable LID contacts/chats to PN JIDs (`@s.whatsapp.net`) and accepts mapped LID aliases on contact/conversation reads.
+- LID<->PN mappings are learned from message key `remoteJidAlt`/`participantAlt`, contact `phoneNumber` fields, Baileys internal mapping cache, and (when emitted) `lid-mapping.update`.
 - Contact names are primarily populated from WhatsApp/Baileys contact events; when those names are missing, the server may best-effort backfill `displayName` from inbound sender metadata (for example `pushName`) while preserving `notify`/`verifiedName`.
 - Some contacts may still appear as phone numbers only if no eligible inbound message metadata has been seen for that contact.
+- Some contacts/chats may still remain as LIDs if WhatsApp/Baileys has not provided a reliable PN mapping for them yet.
 - Sessions are not auto-connected on server startup in v1.
 - Running on Node <20 is unsupported for this project (Baileys runtime/handshake failures are likely).
 

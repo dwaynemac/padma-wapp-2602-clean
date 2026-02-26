@@ -7,6 +7,7 @@ import type {
 } from "../types/domain.js";
 import {nowIso} from "../utils/time.js";
 import {FileRepository} from "./fileRepository.js";
+import {JidMappingStore, isLidJid, isPnUserJid, normalizePnUserJid} from "./jidMappingStore.js";
 
 const MAX_MESSAGES_PER_CHAT = 120;
 const MAX_PREVIEW_LENGTH = 240;
@@ -33,10 +34,15 @@ export interface MessageUpsertResult {
   latestActivities: MessageActivityPatch[];
 }
 
+export interface MessageUpsertOptions {
+  lookupPnForLid?: (lid: string) => Promise<string | null>;
+}
+
 interface MessageStoreOptions {
   accountId: string;
   messagesFile: string;
   fileRepository: FileRepository;
+  jidMappingStore?: JidMappingStore;
   logger: Logger;
   storeWriteMs: number;
 }
@@ -86,13 +92,34 @@ export class MessageStore {
   }
 
   listConversation(chatJid: string, query: ConversationListQuery): ConversationResult {
-    const items = this.messagesByChat.get(chatJid) || [];
+    const canonicalChatJid = this.options.jidMappingStore?.canonicalizeAnyJid(chatJid) || chatJid;
+    const candidateChatJids = this.listConversationAliasJids(chatJid, canonicalChatJid);
+    const mergedByMessageId = new Map<string, ConversationMessageRecord>();
+
+    for (const candidateChatJid of candidateChatJids) {
+      const items = this.messagesByChat.get(candidateChatJid) || [];
+      for (const item of items) {
+        const normalizedItem: ConversationMessageRecord = {
+          ...item,
+          chatJid: canonicalChatJid
+        };
+        const previous = mergedByMessageId.get(item.messageId);
+        if (!previous) {
+          mergedByMessageId.set(item.messageId, normalizedItem);
+          continue;
+        }
+
+        mergedByMessageId.set(item.messageId, mergeConversationMessage(previous, normalizedItem));
+      }
+    }
+
+    const items = [...mergedByMessageId.values()].sort(compareMessagesAsc);
     const total = items.length;
     const start = Math.max(0, total - query.limit);
     const slice = items.slice(start).map((item) => ({...item}));
 
     return {
-      chatJid,
+      chatJid: canonicalChatJid,
       items: slice,
       page: {
         limit: query.limit,
@@ -102,20 +129,38 @@ export class MessageStore {
     };
   }
 
-  async upsertRawMessages(rawMessages: unknown[], source: ConversationMessageRecord["source"]): Promise<MessageUpsertResult> {
+  async upsertRawMessages(
+    rawMessages: unknown[],
+    source: ConversationMessageRecord["source"],
+    options: MessageUpsertOptions = {}
+  ): Promise<MessageUpsertResult> {
     if (!this.loaded) {
       await this.load();
     }
 
     let added = 0;
     let updated = 0;
+    let mergedAliases = false;
     const latestByChat = new Map<string, MessageActivityPatch>();
+    const lookupCache = new Map<string, string | null>();
 
     for (const rawMessage of rawMessages) {
       const parsed = normalizeConversationMessage(this.options.accountId, rawMessage, source);
       if (!parsed) {
         continue;
       }
+
+      this.learnMappingsFromMessageKey(rawMessage);
+
+      const originalChatJid = parsed.chatJid;
+      parsed.chatJid = await this.canonicalizeWithMapping(parsed.chatJid, options.lookupPnForLid, lookupCache);
+      if (parsed.senderJid) {
+        parsed.senderJid = await this.canonicalizeWithMapping(parsed.senderJid, options.lookupPnForLid, lookupCache);
+      }
+      if (parsed.chatJid !== originalChatJid) {
+        mergedAliases = this.mergeChatBuckets(originalChatJid, parsed.chatJid) || mergedAliases;
+      }
+
       const bestEffortDisplayName = extractBestEffortSenderName(rawMessage, {
         chatJid: parsed.chatJid,
         fromMe: parsed.fromMe
@@ -168,7 +213,7 @@ export class MessageStore {
       }
     }
 
-    if (added > 0 || updated > 0) {
+    if (added > 0 || updated > 0 || mergedAliases) {
       this.dirty = true;
       this.scheduleFlush();
     }
@@ -243,6 +288,104 @@ export class MessageStore {
     }
 
     return total;
+  }
+
+  private listConversationAliasJids(inputChatJid: string, canonicalChatJid: string): string[] {
+    const values = new Set<string>();
+    values.add(canonicalChatJid);
+    values.add(inputChatJid);
+
+    if (this.options.jidMappingStore && isPnUserJid(canonicalChatJid)) {
+      for (const lid of this.options.jidMappingStore.getLidsForPn(canonicalChatJid)) {
+        values.add(lid);
+      }
+    }
+
+    return [...values];
+  }
+
+  private learnMappingsFromMessageKey(rawMessage: unknown): void {
+    const mappingStore = this.options.jidMappingStore;
+    if (!mappingStore || !rawMessage || typeof rawMessage !== "object") {
+      return;
+    }
+
+    const key = (rawMessage as {key?: Record<string, unknown>}).key;
+    if (!key || typeof key !== "object") {
+      return;
+    }
+
+    const remoteJid = asTrimmedString(key.remoteJid);
+    const remoteJidAlt = asTrimmedString(key.remoteJidAlt);
+    if (remoteJid && isLidJid(remoteJid) && remoteJidAlt) {
+      mappingStore.rememberPair(remoteJid, remoteJidAlt, "message_key_alt");
+    }
+
+    const participant = asTrimmedString(key.participant);
+    const participantAlt = asTrimmedString(key.participantAlt);
+    if (participant && isLidJid(participant) && participantAlt) {
+      mappingStore.rememberPair(participant, participantAlt, "message_key_alt");
+    }
+  }
+
+  private async canonicalizeWithMapping(
+    jid: string,
+    lookupPnForLid: MessageUpsertOptions["lookupPnForLid"],
+    lookupCache: Map<string, string | null>
+  ): Promise<string> {
+    const mappingStore = this.options.jidMappingStore;
+    const canonical = mappingStore?.canonicalizeAnyJid(jid) || jid;
+    if (!mappingStore || !lookupPnForLid || !isLidJid(canonical)) {
+      return canonical;
+    }
+
+    const cachedLookup = lookupCache.get(canonical);
+    if (typeof cachedLookup !== "undefined") {
+      if (cachedLookup) {
+        mappingStore.rememberPair(canonical, cachedLookup, "signal_repository");
+        return mappingStore.canonicalizeAnyJid(canonical);
+      }
+      return canonical;
+    }
+
+    const resolvedPn = await lookupPnForLid(canonical);
+    const normalizedResolvedPn = resolvedPn ? normalizePnUserJid(resolvedPn) : null;
+    lookupCache.set(canonical, normalizedResolvedPn);
+    if (!normalizedResolvedPn) {
+      return canonical;
+    }
+
+    mappingStore.rememberPair(canonical, normalizedResolvedPn, "signal_repository");
+    return mappingStore.canonicalizeAnyJid(canonical);
+  }
+
+  private mergeChatBuckets(sourceChatJid: string, targetChatJid: string): boolean {
+    if (!sourceChatJid || !targetChatJid || sourceChatJid === targetChatJid) {
+      return false;
+    }
+
+    const source = this.messagesByChat.get(sourceChatJid);
+    if (!source || source.length === 0) {
+      return false;
+    }
+
+    const target = this.messagesByChat.get(targetChatJid) || [];
+    const byMessageId = new Map<string, ConversationMessageRecord>();
+
+    for (const item of target) {
+      byMessageId.set(item.messageId, {...item});
+    }
+
+    for (const item of source) {
+      const nextItem: ConversationMessageRecord = {...item, chatJid: targetChatJid};
+      const previous = byMessageId.get(nextItem.messageId);
+      byMessageId.set(nextItem.messageId, previous ? mergeConversationMessage(previous, nextItem) : nextItem);
+    }
+
+    const merged = [...byMessageId.values()].sort(compareMessagesAsc).slice(-MAX_MESSAGES_PER_CHAT);
+    this.messagesByChat.set(targetChatJid, merged);
+    this.messagesByChat.delete(sourceChatJid);
+    return true;
   }
 }
 
