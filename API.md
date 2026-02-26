@@ -120,6 +120,11 @@ Notes:
 
 Trigger contact cache stabilization and snapshot.
 
+Notes:
+
+- In the current Baileys v7/web-profile setup, this endpoint also requests an app-state resync (`resyncAppState`) before waiting for contact events.
+- This is what populates contacts after a successful QR login when no contact/history events were emitted automatically on connect.
+
 Responses:
 
 - `200` sync completed during request window

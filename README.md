@@ -203,7 +203,7 @@ Tests cover:
 ## Notes / Limitations
 
 - Baileys behavior depends on WhatsApp Web protocol changes.
-- Contact availability is event-driven; sync endpoint stabilizes and snapshots cached contacts rather than calling a direct “fetch all contacts” RPC.
+- Contact availability is event-driven; the sync endpoint now triggers a Baileys app-state resync and then stabilizes/snapshots the cached contacts (there is no direct “fetch all contacts” RPC).
 - Sessions are not auto-connected on server startup in v1.
 - Running on Node <20 is unsupported for this project (Baileys runtime/handshake failures are likely).
 

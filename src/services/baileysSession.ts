@@ -24,6 +24,13 @@ type WaVersionInfo = {
 };
 
 let waVersionPromise: Promise<WaVersionInfo> | null = null;
+const APP_STATE_PATCH_NAMES = [
+  "critical_block",
+  "critical_unblock_low",
+  "regular",
+  "regular_high",
+  "regular_low"
+] as const;
 
 export interface SyncTriggerResult {
   httpStatus: 200 | 202;
@@ -145,10 +152,11 @@ export class BaileysSession {
     const sock = makeWASocket({
       auth: state as any,
       version: waVersion.version as [number, number, number],
-      browser: Browsers.macOS("Chrome"),
-      // Prefer the default web profile for pairing reliability.
-      // Desktop + full-history mode can be less stable on some runtime/protocol combinations.
-      syncFullHistory: false,
+      // Use desktop profile + history sync so Baileys performs initial app-state sync and emits
+      // contact/history updates needed to populate the contact cache after pairing.
+      browser: Browsers.macOS("Desktop"),
+      syncFullHistory: true,
+      markOnlineOnConnect: false,
       printQRInTerminal: false,
       logger: baileyLibLogger as any
     });
@@ -232,6 +240,7 @@ export class BaileysSession {
       throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
     }
 
+    await this.requestAppStateContactResync();
     const syncPromise = this.ensureSyncRun();
     const result = await Promise.race([
       syncPromise.then((sync) => ({kind: "done" as const, sync})),
@@ -619,6 +628,40 @@ export class BaileysSession {
       });
 
     await this.persistPromise;
+  }
+
+  private async requestAppStateContactResync(): Promise<void> {
+    const socket = this.socket as
+      | {
+          resyncAppState?: (
+            collections: readonly (typeof APP_STATE_PATCH_NAMES)[number][],
+            isInitialSync: boolean
+          ) => Promise<void>;
+        }
+      | null;
+
+    if (!socket?.resyncAppState) {
+      this.options.logger.debug(
+        {accountId: this.options.accountId},
+        "Socket does not expose resyncAppState; skipping contact app-state resync"
+      );
+      return;
+    }
+
+    this.options.logger.info(
+      {accountId: this.options.accountId, collections: APP_STATE_PATCH_NAMES},
+      "Requesting app-state resync for contact synchronization"
+    );
+
+    try {
+      await socket.resyncAppState(APP_STATE_PATCH_NAMES, false);
+      this.options.logger.info({accountId: this.options.accountId}, "Completed app-state resync request");
+    } catch (error) {
+      this.options.logger.warn(
+        {err: error, accountId: this.options.accountId},
+        "App-state resync request failed during contact sync; continuing with cached contact snapshot"
+      );
+    }
   }
 }
 
