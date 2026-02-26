@@ -1,6 +1,7 @@
 import type {
   AccountStatus,
   AccountSummary,
+  ContactAvatarResult,
   ContactListResult,
   ContactRecord,
   ConversationResult,
@@ -51,5 +52,7 @@ export interface ContactListResponse extends ContactListResult {}
 export interface ContactResponse {
   item: ContactRecord;
 }
+
+export interface ContactAvatarResponse extends ContactAvatarResult {}
 
 export interface ConversationResponse extends ConversationResult {}

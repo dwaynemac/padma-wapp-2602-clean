@@ -102,6 +102,29 @@
                 <p id="conversationMeta" class="panel-subtitle">Click a contact to load recent messages.</p>
               </div>
             </div>
+            <section class="contact-detail-card" aria-label="Selected contact avatar preview">
+              <div class="avatar-frame">
+                <img id="contactAvatarImage" alt="Selected contact avatar" hidden />
+                <span id="contactAvatarFallback" class="avatar-fallback" aria-hidden="true">?</span>
+              </div>
+              <div class="avatar-copy">
+                <p id="contactAvatarName" class="avatar-name">No contact selected</p>
+                <p id="contactAvatarJid" class="avatar-jid muted">
+                  Select a contact to load avatar and recent messages.
+                </p>
+                <p id="contactAvatarStatus" class="avatar-status muted">Avatar preview will load on demand.</p>
+              </div>
+              <div class="avatar-controls">
+                <label class="avatar-quality">
+                  <span class="muted">Avatar quality</span>
+                  <select id="avatarQualitySelect" disabled>
+                    <option value="low">Low</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+                <button id="refreshAvatarBtn" type="button" class="ghost" disabled>Refresh Avatar</button>
+              </div>
+            </section>
             <div id="conversationEmpty" class="muted conversation-empty">
               No conversation selected.
             </div>

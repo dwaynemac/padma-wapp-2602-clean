@@ -2,8 +2,16 @@ import pino from "pino";
 import request from "supertest";
 import {createApp} from "../src/app.js";
 import type {AppConfig} from "../src/config.js";
+import {AppError} from "../src/errors.js";
 import type {AccountManagerPort} from "../src/services/accountManager.js";
-import type {AccountStatus, ContactListResult, ContactRecord, ConversationResult} from "../src/types/domain.js";
+import type {
+  AccountStatus,
+  ContactAvatarQuality,
+  ContactAvatarResult,
+  ContactListResult,
+  ContactRecord,
+  ConversationResult
+} from "../src/types/domain.js";
 import type {SyncTriggerResult} from "../src/services/baileysSession.js";
 import {describeIfSocketTestsEnabled} from "./apiHelpers.js";
 
@@ -94,6 +102,18 @@ function sampleConversation(): ConversationResult {
   };
 }
 
+function sampleContactAvatar(
+  quality: ContactAvatarQuality = "low",
+  avatarUrl: string | null = "https://mmg.whatsapp.net/avatar.jpg"
+): ContactAvatarResult {
+  return {
+    jid: "123@s.whatsapp.net",
+    quality,
+    avatarUrl,
+    fetchedAt: new Date().toISOString()
+  };
+}
+
 function testConfig(): AppConfig {
   return {
     nodeEnv: "test",
@@ -127,6 +147,7 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
     listContacts: jest.fn().mockResolvedValue(sampleContactList()),
     getContact: jest.fn().mockResolvedValue(sampleContact()),
+    getContactAvatar: jest.fn().mockResolvedValue(sampleContactAvatar()),
     getConversation: jest.fn().mockResolvedValue(sampleConversation()),
     shutdown: jest.fn().mockResolvedValue(undefined)
   };
@@ -174,10 +195,72 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
     expect(oneRes.status).toBe(200);
     expect(oneRes.body.item.jid).toBe("123@s.whatsapp.net");
 
+    const avatarRes = await request(app)
+      .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar?quality=high")
+      .set(headers);
+    expect(avatarRes.status).toBe(200);
+    expect(avatarRes.body.jid).toBe("123@s.whatsapp.net");
+    expect(avatarRes.body.quality).toBe("high");
+    expect(manager.getContactAvatar).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net", "high");
+
     const convoRes = await request(app)
       .get("/accounts/acct1/contacts/123%40s.whatsapp.net/conversation?limit=20")
       .set(headers);
     expect(convoRes.status).toBe(200);
     expect(convoRes.body.chatJid).toBe("123@s.whatsapp.net");
+  });
+
+  it("defaults avatar quality to low and allows null avatar URLs", async () => {
+    const manager = fakeManager();
+    manager.getContactAvatar.mockResolvedValue(sampleContactAvatar("low", null));
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar")
+      .set({"x-api-key": "secret"});
+
+    expect(res.status).toBe(200);
+    expect(res.body.quality).toBe("low");
+    expect(res.body.avatarUrl).toBeNull();
+    expect(manager.getContactAvatar).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net", "low");
+  });
+
+  it("validates avatar quality query param", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar?quality=full")
+      .set({"x-api-key": "secret"});
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("BAD_REQUEST");
+    expect(manager.getContactAvatar).not.toHaveBeenCalled();
+  });
+
+  it("returns not connected from avatar endpoint", async () => {
+    const manager = fakeManager();
+    manager.getContactAvatar.mockRejectedValue(new AppError(409, "NOT_CONNECTED", "Account is not connected"));
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar")
+      .set({"x-api-key": "secret"});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("NOT_CONNECTED");
+  });
+
+  it("returns contact not found from avatar endpoint", async () => {
+    const manager = fakeManager();
+    manager.getContactAvatar.mockRejectedValue(new AppError(404, "BAD_REQUEST", "Contact not found"));
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .get("/accounts/acct1/contacts/missing%40s.whatsapp.net/avatar")
+      .set({"x-api-key": "secret"});
+
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe("BAD_REQUEST");
   });
 });

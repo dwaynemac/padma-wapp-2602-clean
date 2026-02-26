@@ -13,6 +13,8 @@ import type {AppConfig} from "../config.js";
 import {AppError} from "../errors.js";
 import type {
   AccountStatus,
+  ContactAvatarQuality,
+  ContactAvatarResult,
   ContactListQuery,
   ContactListResult,
   ContactRecord,
@@ -282,6 +284,56 @@ export class BaileysSession {
 
   getContact(jid: string): ContactRecord | null {
     return this.options.contactStore.get(jid);
+  }
+
+  async getContactAvatar(jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult | null> {
+    await this.initialize();
+
+    if (!this.status.isConnected) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const contact = this.options.contactStore.get(jid);
+    if (!contact) {
+      return null;
+    }
+
+    const socket = this.socket;
+    if (!socket?.profilePictureUrl) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const canonicalJid = contact.jid;
+    const fetchedAt = nowIso();
+
+    try {
+      const avatarUrlRaw =
+        quality === "high"
+          ? await socket.profilePictureUrl(canonicalJid, "image")
+          : await socket.profilePictureUrl(canonicalJid);
+
+      return {
+        jid: canonicalJid,
+        quality,
+        avatarUrl: normalizeAvatarUrl(avatarUrlRaw),
+        fetchedAt
+      };
+    } catch (error) {
+      if (isUnavailableProfilePictureError(error)) {
+        this.options.logger.debug(
+          {err: error, accountId: this.options.accountId, jid: canonicalJid, quality},
+          "Profile picture unavailable for contact"
+        );
+        return {
+          jid: canonicalJid,
+          quality,
+          avatarUrl: null,
+          fetchedAt
+        };
+      }
+
+      throw error;
+    }
   }
 
   listConversation(jid: string, query: ConversationListQuery): ConversationResult {
@@ -783,6 +835,36 @@ export class BaileysSession {
       );
     }
   }
+}
+
+function normalizeAvatarUrl(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function isUnavailableProfilePictureError(error: unknown): boolean {
+  const boom = error instanceof Boom ? error : null;
+  const statusCode = boom?.output?.statusCode;
+  if (statusCode === 401 || statusCode === 403 || statusCode === 404) {
+    return true;
+  }
+
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const normalized = message.toLowerCase();
+
+  return [
+    "profile picture",
+    "profile photo",
+    "picture not found",
+    "no profile picture",
+    "status code 404",
+    "forbidden",
+    "not authorized"
+  ].some((snippet) => normalized.includes(snippet));
 }
 
 async function getSocketVersion(logger: Logger): Promise<WaVersionInfo> {

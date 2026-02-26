@@ -2,7 +2,8 @@ import {Router} from "express";
 import type {Logger} from "pino";
 import {AppError} from "../errors.js";
 import type {AccountManagerPort} from "../services/accountManager.js";
-import type {ContactListResponse, ContactResponse, ConversationResponse} from "../types/api.js";
+import type {ContactAvatarResponse, ContactListResponse, ContactResponse, ConversationResponse} from "../types/api.js";
+import type {ContactAvatarQuality} from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {parseLimit} from "../utils/pagination.js";
 
@@ -45,6 +46,19 @@ export function createContactsRouter({accountManager, logger}: ContactsRouterDep
     }
   });
 
+  router.get("/:accountId/contacts/:jid/avatar", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const jid = decodeURIComponent(req.params.jid);
+      const quality = parseAvatarQuality(req.query.quality);
+      routeLogger.debug({accountId, jid, quality}, "Contact avatar fetch request");
+      const payload: ContactAvatarResponse = await accountManager.getContactAvatar(accountId, jid, quality);
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/:accountId/contacts/:jid/conversation", async (req, res, next) => {
     try {
       const accountId = assertValidAccountId(req.params.accountId);
@@ -80,4 +94,16 @@ function parseUpdatedSince(value: unknown): string | undefined {
 
 function parseConversationLimit(value: unknown): number {
   return Math.min(parseLimit(value), 200);
+}
+
+function parseAvatarQuality(value: unknown): ContactAvatarQuality {
+  if (typeof value === "undefined") {
+    return "low";
+  }
+
+  if (value === "low" || value === "high") {
+    return value;
+  }
+
+  throw new AppError(400, "BAD_REQUEST", "Query param 'quality' must be 'low' or 'high'");
 }

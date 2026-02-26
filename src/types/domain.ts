@@ -76,6 +76,15 @@ export interface ContactListResult {
   };
 }
 
+export type ContactAvatarQuality = "low" | "high";
+
+export interface ContactAvatarResult {
+  jid: string;
+  quality: ContactAvatarQuality;
+  avatarUrl: string | null;
+  fetchedAt: string;
+}
+
 export interface ConversationListQuery {
   limit: number;
 }

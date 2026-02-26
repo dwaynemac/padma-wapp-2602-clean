@@ -8,6 +8,7 @@ Express + TypeScript API server for loading WhatsApp contacts from multiple What
 - QR pairing flow (polling via REST)
 - Cached contact storage per account
 - Contact retrieval APIs for CRM integration
+- On-demand contact/group avatar URL lookup
 - Read-only cached conversation previews for selected contacts
 - Verbose development logging for debugging
 
@@ -234,11 +235,13 @@ Log file:
 4. Poll until `connectionState` becomes `open`
 5. `POST /accounts/<accountId>/sync`
 6. `GET /accounts/<accountId>/contacts`
+7. Optional: `GET /accounts/<accountId>/contacts/<jid>/avatar?quality=low|high`
 
 The example `/web-client/` now:
 
 - shows contacts ordered by latest activity
 - lets you click a contact to view the latest cached conversation (read-only)
+- loads the selected contact avatar on demand and lets you switch low/high quality plus refresh (`/contacts/:jid/avatar`)
 
 ## Testing
 
@@ -266,8 +269,10 @@ Tests cover:
 - Baileys behavior depends on WhatsApp Web protocol changes.
 - Contact availability is event-driven; the sync endpoint now triggers a Baileys app-state resync and then stabilizes/snapshots the cached contacts (there is no direct “fetch all contacts” RPC).
 - The server best-effort canonicalizes recoverable LID contacts/chats to PN JIDs (`@s.whatsapp.net`) and accepts mapped LID aliases on contact/conversation reads.
+- The same LID alias resolution is used for on-demand avatar fetches (`GET /accounts/:accountId/contacts/:jid/avatar`).
 - LID<->PN mappings are learned from message key `remoteJidAlt`/`participantAlt`, contact `phoneNumber` fields, Baileys internal mapping cache, and (when emitted) `lid-mapping.update`.
 - Contact names are primarily populated from WhatsApp/Baileys contact events; when those names are missing, the server may best-effort backfill `displayName` from inbound sender metadata (for example `pushName`) while preserving `notify`/`verifiedName`.
+- Avatar URLs are fetched on demand from WhatsApp/Baileys and are not persisted in `contacts.json` (they may expire and can be blocked by contact privacy settings).
 - Some contacts may still appear as phone numbers only if no eligible inbound message metadata has been seen for that contact.
 - Some contacts/chats may still remain as LIDs if WhatsApp/Baileys has not provided a reliable PN mapping for them yet.
 - Sessions are not auto-connected on server startup in v1.

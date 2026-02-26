@@ -6,7 +6,9 @@
     lastContactsResponse: null,
     contactsByJid: new Map(),
     selectedContactJid: null,
-    loadingConversationJid: null
+    loadingConversationJid: null,
+    avatarCache: new Map(),
+    avatarRequestSeq: 0
   };
 
   const ui = {
@@ -30,6 +32,13 @@
     paginationInfo: document.getElementById("paginationInfo"),
     conversationTitle: document.getElementById("conversationTitle"),
     conversationMeta: document.getElementById("conversationMeta"),
+    contactAvatarImage: document.getElementById("contactAvatarImage"),
+    contactAvatarFallback: document.getElementById("contactAvatarFallback"),
+    contactAvatarName: document.getElementById("contactAvatarName"),
+    contactAvatarJid: document.getElementById("contactAvatarJid"),
+    contactAvatarStatus: document.getElementById("contactAvatarStatus"),
+    avatarQualitySelect: document.getElementById("avatarQualitySelect"),
+    refreshAvatarBtn: document.getElementById("refreshAvatarBtn"),
     conversationEmpty: document.getElementById("conversationEmpty"),
     conversationList: document.getElementById("conversationList"),
     debugLog: document.getElementById("debugLog"),
@@ -39,9 +48,14 @@
   ui.apiBaseUrl.value = localStorage.getItem("demo.apiBaseUrl") || window.location.origin || "http://localhost:3000";
   ui.apiKey.value = localStorage.getItem("demo.apiKey") || "changeme";
   ui.accountId.value = localStorage.getItem("demo.accountId") || "crm_account_1";
+  ui.avatarQualitySelect.value = localStorage.getItem("demo.avatarQuality") || "low";
+  if (!["low", "high"].includes(ui.avatarQualitySelect.value)) {
+    ui.avatarQualitySelect.value = "low";
+  }
 
   bindEvents();
   renderStatus(null);
+  renderAvatarPanel(null);
   renderConversationPlaceholder("No conversation selected.", "Click a contact to load recent messages.");
   log("Client ready.");
   if (ui.apiKey.value.trim() === "changeme") {
@@ -57,6 +71,13 @@
     ui.logoutBtn.addEventListener("click", () => runAccountAction("POST", "/accounts/{id}/logout", "Logout"));
     ui.loadContactsBtn.addEventListener("click", () => loadContacts({reset: true}));
     ui.nextPageBtn.addEventListener("click", () => loadContacts({reset: false}));
+    ui.refreshAvatarBtn.addEventListener("click", () => {
+      void refreshSelectedAvatar({force: true});
+    });
+    ui.avatarQualitySelect.addEventListener("change", () => {
+      persistSettings();
+      void refreshSelectedAvatar({force: false});
+    });
     ui.contactsSearch.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -67,7 +88,7 @@
       ui.debugLog.textContent = "";
     });
 
-    [ui.apiBaseUrl, ui.apiKey, ui.accountId].forEach((input) => {
+    [ui.apiBaseUrl, ui.apiKey, ui.accountId, ui.avatarQualitySelect].forEach((input) => {
       input.addEventListener("change", persistSettings);
       input.addEventListener("blur", persistSettings);
     });
@@ -219,6 +240,12 @@
     state.selectedContactJid = item.jid;
     state.contactsByJid.set(item.jid, item);
     highlightSelectedContactRow();
+    renderAvatarPanel(item, {
+      status: `Loading ${selectedAvatarQuality()} quality avatar...`,
+      tone: "neutral",
+      loading: true
+    });
+    void loadAvatar(item, {force: false});
     renderConversationPlaceholder(`Conversation: ${contactLabel(item)}`, "Loading recent messages...");
     void loadConversation(item);
   }
@@ -255,6 +282,187 @@
         state.loadingConversationJid = null;
       }
     }
+  }
+
+  async function refreshSelectedAvatar(options) {
+    const contact = getSelectedContact();
+    if (!contact) {
+      renderAvatarPanel(null);
+      return;
+    }
+
+    await loadAvatar(contact, {force: Boolean(options && options.force)});
+  }
+
+  async function loadAvatar(contact, options) {
+    const jid = contact && contact.jid;
+    if (!jid) {
+      return;
+    }
+
+    const force = Boolean(options && options.force);
+    const quality = selectedAvatarQuality();
+    let accountId;
+    try {
+      accountId = getAccountId();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      renderAvatarPanel(contact, {
+        status: `Avatar load failed: ${message}`,
+        tone: "bad",
+        loading: false,
+        preserveImage: true
+      });
+      log(`Load avatar failed for ${contactLabel(contact)}: ${message}`, true);
+      return;
+    }
+    const cacheKey = avatarCacheKey(accountId, jid, quality);
+    const cached = state.avatarCache.get(cacheKey);
+
+    if (!force && cached) {
+      renderAvatarPanel(contact, {
+        avatarUrl: cached.avatarUrl,
+        status: cached.avatarUrl
+          ? `Showing cached ${quality} quality avatar (${formatDateTime(cached.fetchedAt)})`
+          : `Avatar unavailable (${quality} quality, cached ${formatDateTime(cached.fetchedAt)})`,
+        tone: cached.avatarUrl ? "good" : "warn",
+        loading: false
+      });
+      return;
+    }
+
+    const requestSeq = ++state.avatarRequestSeq;
+    renderAvatarPanel(contact, {
+      status: `Loading ${quality} quality avatar...`,
+      tone: "neutral",
+      loading: true,
+      preserveImage: true
+    });
+
+    try {
+      const response = await request(
+        "GET",
+        `/accounts/${encodeURIComponent(accountId)}/contacts/${encodeURIComponent(jid)}/avatar?quality=${encodeURIComponent(quality)}`
+      );
+
+      if (!isAvatarRequestStillCurrent({requestSeq, jid, accountId})) {
+        return;
+      }
+
+      const avatar = {
+        jid: response && typeof response.jid === "string" ? response.jid : jid,
+        quality: quality,
+        avatarUrl: response && typeof response.avatarUrl === "string" ? response.avatarUrl : null,
+        fetchedAt:
+          response && typeof response.fetchedAt === "string" && response.fetchedAt.trim()
+            ? response.fetchedAt
+            : new Date().toISOString()
+      };
+
+      state.avatarCache.set(cacheKey, avatar);
+      if (avatar.jid !== jid) {
+        state.avatarCache.set(avatarCacheKey(accountId, avatar.jid, quality), avatar);
+      }
+
+      renderAvatarPanel(contact, {
+        avatarUrl: avatar.avatarUrl,
+        status: avatar.avatarUrl
+          ? `Showing ${quality} quality avatar (${formatDateTime(avatar.fetchedAt)})`
+          : `Avatar unavailable (${quality} quality, hidden or not set)`,
+        tone: avatar.avatarUrl ? "good" : "warn",
+        loading: false
+      });
+
+      log(
+        avatar.avatarUrl
+          ? `Loaded ${quality} quality avatar for ${contactLabel(contact)}`
+          : `Avatar unavailable for ${contactLabel(contact)} (${quality} quality)`
+      );
+    } catch (error) {
+      if (!isAvatarRequestStillCurrent({requestSeq, jid, accountId})) {
+        return;
+      }
+
+      const message = error instanceof Error ? error.message : String(error);
+
+      renderAvatarPanel(contact, {
+        status: `Avatar load failed: ${message}`,
+        tone: "bad",
+        loading: false,
+        preserveImage: true
+      });
+      log(`Load avatar failed for ${contactLabel(contact)}: ${message}`, true);
+    }
+  }
+
+  function isAvatarRequestStillCurrent({requestSeq, jid, accountId}) {
+    return (
+      state.avatarRequestSeq === requestSeq &&
+      state.selectedContactJid === jid &&
+      ui.accountId.value.trim() === accountId
+    );
+  }
+
+  function renderAvatarPanel(contact, options) {
+    const config = options || {};
+    const hasContact = Boolean(contact && contact.jid);
+    const loading = Boolean(config.loading);
+    const statusText =
+      typeof config.status === "string"
+        ? config.status
+        : hasContact
+          ? "Avatar preview is ready to load."
+          : "Avatar preview will load on demand.";
+
+    ui.contactAvatarName.textContent = hasContact ? contactLabel(contact) : "No contact selected";
+    ui.contactAvatarJid.textContent = hasContact ? contact.jid : "Select a contact to load avatar and recent messages.";
+    ui.avatarQualitySelect.disabled = !hasContact || loading;
+    ui.refreshAvatarBtn.disabled = !hasContact || loading;
+
+    if (!config.preserveImage) {
+      setContactAvatarImage(contact, config.avatarUrl || null);
+    } else if (hasContact && !ui.contactAvatarImage.hidden) {
+      ui.contactAvatarImage.alt = `${contactLabel(contact)} avatar`;
+    }
+
+    setAvatarStatus(statusText, config.tone || "neutral");
+  }
+
+  function setContactAvatarImage(contact, avatarUrl) {
+    const initials = contact ? contactInitials(contact) : "?";
+    ui.contactAvatarFallback.textContent = initials;
+
+    if (avatarUrl) {
+      ui.contactAvatarImage.src = avatarUrl;
+      ui.contactAvatarImage.alt = `${contactLabel(contact)} avatar`;
+      ui.contactAvatarImage.hidden = false;
+      ui.contactAvatarFallback.hidden = true;
+      return;
+    }
+
+    ui.contactAvatarImage.hidden = true;
+    ui.contactAvatarImage.removeAttribute("src");
+    ui.contactAvatarImage.alt = "Selected contact avatar";
+    ui.contactAvatarFallback.hidden = false;
+  }
+
+  function setAvatarStatus(message, tone) {
+    ui.contactAvatarStatus.textContent = message;
+    ui.contactAvatarStatus.className = "avatar-status";
+    if (tone === "good" || tone === "warn" || tone === "bad") {
+      ui.contactAvatarStatus.classList.add(tone);
+      return;
+    }
+
+    ui.contactAvatarStatus.classList.add("muted");
+  }
+
+  function getSelectedContact() {
+    if (!state.selectedContactJid) {
+      return null;
+    }
+
+    return state.contactsByJid.get(state.selectedContactJid) || {jid: state.selectedContactJid};
   }
 
   function renderConversation(response, contact) {
@@ -434,6 +642,7 @@
     localStorage.setItem("demo.apiBaseUrl", ui.apiBaseUrl.value.trim());
     localStorage.setItem("demo.apiKey", ui.apiKey.value.trim());
     localStorage.setItem("demo.accountId", ui.accountId.value.trim());
+    localStorage.setItem("demo.avatarQuality", selectedAvatarQuality());
   }
 
   function log(message, isError) {
@@ -458,6 +667,28 @@
 
   function contactLabel(item) {
     return item.displayName || item.notify || item.verifiedName || item.phoneNumber || item.jid || "(no name)";
+  }
+
+  function contactInitials(item) {
+    const raw = contactLabel(item)
+      .replace(/\([^)]*\)/g, " ")
+      .trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+
+    if (parts.length >= 2) {
+      return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase() || "?";
+    }
+
+    const compact = raw.replace(/[^a-z0-9]/gi, "");
+    return (compact.slice(0, 2) || "?").toUpperCase();
+  }
+
+  function selectedAvatarQuality() {
+    return ui.avatarQualitySelect.value === "high" ? "high" : "low";
+  }
+
+  function avatarCacheKey(accountId, jid, quality) {
+    return `${accountId}::${jid}::${quality}`;
   }
 
   function formatLastMessagePreview(item) {

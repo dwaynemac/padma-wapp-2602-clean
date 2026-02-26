@@ -4,6 +4,8 @@ import {AppError} from "../errors.js";
 import type {
   AccountStatus,
   AccountSummary,
+  ContactAvatarQuality,
+  ContactAvatarResult,
   ContactListQuery,
   ContactListResult,
   ContactRecord,
@@ -28,6 +30,7 @@ export interface AccountManagerPort {
   syncContacts(accountId: string): Promise<SyncTriggerResult>;
   listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
   getContact(accountId: string, jid: string): Promise<ContactRecord>;
+  getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult>;
   getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult>;
   shutdown(): Promise<void>;
 }
@@ -112,6 +115,16 @@ export class AccountManager implements AccountManagerPort {
     }
 
     return contact;
+  }
+
+  async getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult> {
+    const session = await this.getOrCreateSession(accountId, false);
+    const avatar = await session.getContactAvatar(jid, quality);
+    if (!avatar) {
+      throw new AppError(404, "BAD_REQUEST", "Contact not found");
+    }
+
+    return avatar;
   }
 
   async getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult> {
