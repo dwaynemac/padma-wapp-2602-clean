@@ -1,0 +1,414 @@
+import {getContentType, normalizeMessageContent} from "baileys";
+import type {Logger} from "pino";
+import type {
+  ConversationListQuery,
+  ConversationMessageRecord,
+  ConversationResult
+} from "../types/domain.js";
+import {nowIso} from "../utils/time.js";
+import {FileRepository} from "./fileRepository.js";
+
+const MAX_MESSAGES_PER_CHAT = 120;
+const MAX_PREVIEW_LENGTH = 240;
+
+interface PersistedMessageStore {
+  chats: Record<string, ConversationMessageRecord[]>;
+  updatedAt: string;
+}
+
+export interface MessageActivityPatch {
+  jid: string;
+  lastActivityAt: string;
+  lastMessagePreview: string | null;
+  lastMessageType: string;
+  lastMessageFromMe: boolean;
+}
+
+export interface MessageUpsertResult {
+  added: number;
+  updated: number;
+  totalMessages: number;
+  latestActivities: MessageActivityPatch[];
+}
+
+interface MessageStoreOptions {
+  accountId: string;
+  messagesFile: string;
+  fileRepository: FileRepository;
+  logger: Logger;
+  storeWriteMs: number;
+}
+
+export class MessageStore {
+  private readonly messagesByChat = new Map<string, ConversationMessageRecord[]>();
+  private loaded = false;
+  private dirty = false;
+  private flushTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly options: MessageStoreOptions) {}
+
+  async load(): Promise<void> {
+    if (this.loaded) {
+      return;
+    }
+
+    const payload = await this.options.fileRepository.readJson<PersistedMessageStore>(
+      this.options.messagesFile,
+      {chats: {}, updatedAt: nowIso()}
+    );
+
+    for (const [chatJid, items] of Object.entries(payload.chats || {})) {
+      if (!Array.isArray(items)) {
+        continue;
+      }
+
+      this.messagesByChat.set(
+        chatJid,
+        items
+          .filter((item) => item && typeof item === "object")
+          .map((item) => ({...(item as ConversationMessageRecord)}))
+          .sort(compareMessagesAsc)
+          .slice(-MAX_MESSAGES_PER_CHAT)
+      );
+    }
+
+    this.loaded = true;
+    this.options.logger.debug(
+      {
+        accountId: this.options.accountId,
+        chats: this.messagesByChat.size,
+        totalMessages: this.totalMessageCount()
+      },
+      "Loaded message store"
+    );
+  }
+
+  listConversation(chatJid: string, query: ConversationListQuery): ConversationResult {
+    const items = this.messagesByChat.get(chatJid) || [];
+    const total = items.length;
+    const start = Math.max(0, total - query.limit);
+    const slice = items.slice(start).map((item) => ({...item}));
+
+    return {
+      chatJid,
+      items: slice,
+      page: {
+        limit: query.limit,
+        total,
+        hasMore: start > 0
+      }
+    };
+  }
+
+  async upsertRawMessages(rawMessages: unknown[], source: ConversationMessageRecord["source"]): Promise<MessageUpsertResult> {
+    if (!this.loaded) {
+      await this.load();
+    }
+
+    let added = 0;
+    let updated = 0;
+    const latestByChat = new Map<string, MessageActivityPatch>();
+
+    for (const rawMessage of rawMessages) {
+      const parsed = normalizeConversationMessage(this.options.accountId, rawMessage, source);
+      if (!parsed) {
+        continue;
+      }
+
+      const list = this.messagesByChat.get(parsed.chatJid) || [];
+      const existingIndex = list.findIndex((item) => item.messageId === parsed.messageId);
+      if (existingIndex >= 0) {
+        list[existingIndex] = mergeConversationMessage(list[existingIndex], parsed);
+        updated += 1;
+      } else {
+        list.push(parsed);
+        added += 1;
+      }
+
+      list.sort(compareMessagesAsc);
+      if (list.length > MAX_MESSAGES_PER_CHAT) {
+        list.splice(0, list.length - MAX_MESSAGES_PER_CHAT);
+      }
+      this.messagesByChat.set(parsed.chatJid, list);
+
+      const prev = latestByChat.get(parsed.chatJid);
+      if (!prev || Date.parse(parsed.timestamp) >= Date.parse(prev.lastActivityAt)) {
+        latestByChat.set(parsed.chatJid, {
+          jid: parsed.chatJid,
+          lastActivityAt: parsed.timestamp,
+          lastMessagePreview: parsed.text,
+          lastMessageType: parsed.messageType,
+          lastMessageFromMe: parsed.fromMe
+        });
+      }
+    }
+
+    if (added > 0 || updated > 0) {
+      this.dirty = true;
+      this.scheduleFlush();
+    }
+
+    return {
+      added,
+      updated,
+      totalMessages: this.totalMessageCount(),
+      latestActivities: [...latestByChat.values()]
+    };
+  }
+
+  async flush(): Promise<number> {
+    if (!this.loaded) {
+      await this.load();
+    }
+
+    if (!this.dirty) {
+      return this.totalMessageCount();
+    }
+
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    const chats: Record<string, ConversationMessageRecord[]> = {};
+    for (const [chatJid, items] of this.messagesByChat.entries()) {
+      chats[chatJid] = items.map((item) => ({...item}));
+    }
+
+    await this.options.fileRepository.writeJsonAtomic(this.options.messagesFile, {
+      chats,
+      updatedAt: nowIso()
+    } satisfies PersistedMessageStore);
+    this.dirty = false;
+    this.options.logger.debug(
+      {
+        accountId: this.options.accountId,
+        chats: this.messagesByChat.size,
+        totalMessages: this.totalMessageCount()
+      },
+      "Flushed message store"
+    );
+    return this.totalMessageCount();
+  }
+
+  dispose(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushTimer) {
+      return;
+    }
+
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flush().catch((error) => {
+        this.options.logger.error({err: error, accountId: this.options.accountId}, "Failed to flush messages");
+      });
+    }, this.options.storeWriteMs);
+  }
+
+  private totalMessageCount(): number {
+    let total = 0;
+    for (const items of this.messagesByChat.values()) {
+      total += items.length;
+    }
+
+    return total;
+  }
+}
+
+function mergeConversationMessage(
+  existing: ConversationMessageRecord,
+  incoming: ConversationMessageRecord
+): ConversationMessageRecord {
+  return {
+    ...existing,
+    ...incoming,
+    text: incoming.text ?? existing.text,
+    senderJid: incoming.senderJid ?? existing.senderJid
+  };
+}
+
+function compareMessagesAsc(a: ConversationMessageRecord, b: ConversationMessageRecord): number {
+  const delta = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+  if (delta !== 0) {
+    return delta;
+  }
+
+  return a.messageId.localeCompare(b.messageId);
+}
+
+function normalizeConversationMessage(
+  accountId: string,
+  rawMessage: unknown,
+  source: ConversationMessageRecord["source"]
+): ConversationMessageRecord | null {
+  if (!rawMessage || typeof rawMessage !== "object") {
+    return null;
+  }
+
+  const raw = rawMessage as Record<string, any>;
+  const key = raw.key as Record<string, any> | undefined;
+  const messageId = typeof key?.id === "string" ? key.id : null;
+  const chatJid = typeof key?.remoteJid === "string" ? key.remoteJid : null;
+  const fromMe = Boolean(key?.fromMe);
+
+  if (!messageId || !chatJid || chatJid.endsWith("@broadcast")) {
+    return null;
+  }
+
+  const timestamp = extractTimestampIso(raw.messageTimestamp);
+  if (!timestamp) {
+    return null;
+  }
+
+  const senderJid =
+    typeof key?.participant === "string" && key.participant
+      ? key.participant
+      : fromMe
+        ? null
+        : chatJid;
+
+  const preview = extractMessagePreview(raw.message);
+
+  return {
+    accountId,
+    chatJid,
+    messageId,
+    senderJid,
+    fromMe,
+    timestamp,
+    text: preview.text,
+    messageType: preview.messageType,
+    source
+  };
+}
+
+function extractTimestampIso(value: unknown): string | null {
+  const numeric = toNumericTimestamp(value);
+  if (!numeric) {
+    return null;
+  }
+
+  const ms = numeric > 1_000_000_000_000 ? numeric : numeric * 1000;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function toNumericTimestamp(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  if (value && typeof value === "object") {
+    const maybeLong = value as {toNumber?: () => number; low?: number; high?: number; unsigned?: boolean};
+    if (typeof maybeLong.toNumber === "function") {
+      const parsed = maybeLong.toNumber();
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    if (typeof maybeLong.low === "number") {
+      return maybeLong.low;
+    }
+  }
+
+  return null;
+}
+
+function extractMessagePreview(message: unknown): {text: string | null; messageType: string} {
+  const content = normalizeMessageContent((message ?? null) as any);
+  const messageType = getContentType(content as any) || "unknown";
+
+  if (!content || typeof content !== "object") {
+    return {text: null, messageType};
+  }
+
+  const c = content as Record<string, any>;
+  let text: string | null = null;
+
+  switch (messageType) {
+    case "conversation":
+      text = asTrimmedString(c.conversation);
+      break;
+    case "extendedTextMessage":
+      text = asTrimmedString(c.extendedTextMessage?.text);
+      break;
+    case "imageMessage":
+    case "videoMessage":
+      text = asTrimmedString(c[messageType]?.caption) || `[${labelForType(messageType)}]`;
+      break;
+    case "documentMessage":
+      text = asTrimmedString(c.documentMessage?.caption)
+        || asTrimmedString(c.documentMessage?.fileName)
+        || "[Document]";
+      break;
+    case "audioMessage":
+      text = "[Audio]";
+      break;
+    case "stickerMessage":
+      text = "[Sticker]";
+      break;
+    case "contactMessage":
+      text = asTrimmedString(c.contactMessage?.displayName) || "[Contact]";
+      break;
+    case "contactsArrayMessage":
+      text = "[Contacts]";
+      break;
+    case "locationMessage":
+    case "liveLocationMessage":
+      text = "[Location]";
+      break;
+    case "reactionMessage":
+      text = asTrimmedString(c.reactionMessage?.text) || "[Reaction]";
+      break;
+    case "buttonsResponseMessage":
+      text = asTrimmedString(c.buttonsResponseMessage?.selectedDisplayText) || "[Button reply]";
+      break;
+    case "listResponseMessage":
+      text = asTrimmedString(c.listResponseMessage?.title)
+        || asTrimmedString(c.listResponseMessage?.singleSelectReply?.selectedRowId)
+        || "[List reply]";
+      break;
+    case "protocolMessage":
+      text = "[System]";
+      break;
+    default:
+      text = `[${labelForType(messageType)}]`;
+      break;
+  }
+
+  return {
+    text: text ? truncatePreview(text) : null,
+    messageType
+  };
+}
+
+function labelForType(messageType: string): string {
+  return messageType.replace(/Message$/, "").replace(/([A-Z])/g, " $1").trim() || "Message";
+}
+
+function truncatePreview(value: string): string {
+  if (value.length <= MAX_PREVIEW_LENGTH) {
+    return value;
+  }
+
+  return `${value.slice(0, MAX_PREVIEW_LENGTH - 3)}...`;
+}
+
+function asTrimmedString(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed || null;
+}

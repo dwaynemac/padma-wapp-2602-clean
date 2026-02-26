@@ -2,7 +2,7 @@ import {Router} from "express";
 import type {Logger} from "pino";
 import {AppError} from "../errors.js";
 import type {AccountManagerPort} from "../services/accountManager.js";
-import type {ContactListResponse, ContactResponse} from "../types/api.js";
+import type {ContactListResponse, ContactResponse, ConversationResponse} from "../types/api.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {parseLimit} from "../utils/pagination.js";
 
@@ -45,6 +45,19 @@ export function createContactsRouter({accountManager, logger}: ContactsRouterDep
     }
   });
 
+  router.get("/:accountId/contacts/:jid/conversation", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const jid = decodeURIComponent(req.params.jid);
+      const limit = parseConversationLimit(req.query.limit);
+      routeLogger.debug({accountId, jid, limit}, "Conversation fetch request");
+      const payload: ConversationResponse = await accountManager.getConversation(accountId, jid, {limit});
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   return router;
 }
 
@@ -63,4 +76,8 @@ function parseUpdatedSince(value: unknown): string | undefined {
   }
 
   return date.toISOString();
+}
+
+function parseConversationLimit(value: unknown): number {
+  return Math.min(parseLimit(value), 200);
 }

@@ -1,9 +1,18 @@
 import type {Logger} from "pino";
 import type {AppConfig} from "../config.js";
 import {AppError} from "../errors.js";
-import type {AccountStatus, AccountSummary, ContactListQuery, ContactListResult, ContactRecord} from "../types/domain.js";
+import type {
+  AccountStatus,
+  AccountSummary,
+  ContactListQuery,
+  ContactListResult,
+  ContactRecord,
+  ConversationListQuery,
+  ConversationResult
+} from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {ContactStore} from "./contactStore.js";
+import {MessageStore} from "./messageStore.js";
 import {BaileysSession, type SyncTriggerResult} from "./baileysSession.js";
 import {FileRepository} from "./fileRepository.js";
 
@@ -18,6 +27,7 @@ export interface AccountManagerPort {
   syncContacts(accountId: string): Promise<SyncTriggerResult>;
   listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
   getContact(accountId: string, jid: string): Promise<ContactRecord>;
+  getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult>;
   shutdown(): Promise<void>;
 }
 
@@ -103,6 +113,11 @@ export class AccountManager implements AccountManagerPort {
     return contact;
   }
 
+  async getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult> {
+    const session = await this.getOrCreateSession(accountId, false);
+    return session.listConversation(jid, query);
+  }
+
   async shutdown(): Promise<void> {
     await Promise.all([...this.sessions.values()].map((session) => session.dispose()));
     this.sessions.clear();
@@ -153,6 +168,13 @@ export class AccountManager implements AccountManagerPort {
       logger: this.logger.child({component: "contacts", accountId: normalizedAccountId}),
       storeWriteMs: this.config.storeWriteMs
     });
+    const messageStore = new MessageStore({
+      accountId: normalizedAccountId,
+      messagesFile: paths.messagesFile,
+      fileRepository: this.fileRepository,
+      logger: this.logger.child({component: "messages", accountId: normalizedAccountId}),
+      storeWriteMs: this.config.storeWriteMs
+    });
 
     const session = new BaileysSession({
       accountId: normalizedAccountId,
@@ -161,7 +183,8 @@ export class AccountManager implements AccountManagerPort {
       config: this.config,
       logger: this.logger.child({component: "account", accountId: normalizedAccountId}),
       fileRepository: this.fileRepository,
-      contactStore
+      contactStore,
+      messageStore
     });
 
     await session.initialize();

@@ -156,6 +156,11 @@ Example `200`:
 
 Read normalized cached contacts.
 
+Notes:
+
+- Results are ordered by latest observed chat activity first (`lastActivityAt` descending), then by name.
+- Contact IDs may be phone JIDs or LIDs depending on WhatsApp/Baileys account state.
+
 Query params:
 
 - `q` (optional search against name/phone/jid)
@@ -178,6 +183,10 @@ Response:
       "isBusiness": false,
       "isGroup": false,
       "isMe": false,
+      "lastActivityAt": "2026-02-25T18:09:57.000Z",
+      "lastMessagePreview": "Hello there",
+      "lastMessageType": "conversation",
+      "lastMessageFromMe": false,
       "updatedAt": "2026-02-25T18:09:58.000Z",
       "source": "contacts_upsert"
     }
@@ -197,6 +206,46 @@ Get one cached contact by exact JID.
 Use URL encoding for special characters, e.g.:
 
 `/accounts/crm_account_1/contacts/123456789%40s.whatsapp.net`
+
+### `GET /accounts/:accountId/contacts/:jid/conversation`
+
+Read the latest cached conversation messages for a contact/chat (read-only).
+
+Notes:
+
+- Returns the latest messages in chronological order (oldest to newest within the returned page).
+- This endpoint reads the local cache only; it does not fetch messages on demand from WhatsApp.
+- The cache is populated from history sync and incoming `messages.upsert` events while the account is connected.
+
+Query params:
+
+- `limit` (optional, default `50`, max `200`)
+
+Response:
+
+```json
+{
+  "chatJid": "123456789@s.whatsapp.net",
+  "items": [
+    {
+      "accountId": "crm_account_1",
+      "chatJid": "123456789@s.whatsapp.net",
+      "messageId": "ABCD1234",
+      "senderJid": "123456789@s.whatsapp.net",
+      "fromMe": false,
+      "timestamp": "2026-02-25T18:09:57.000Z",
+      "text": "Hello there",
+      "messageType": "conversation",
+      "source": "history_sync"
+    }
+  ],
+  "page": {
+    "limit": 50,
+    "total": 1,
+    "hasMore": false
+  }
+}
+```
 
 ## Recommended CRM Polling Flow
 
@@ -221,7 +270,8 @@ It supports:
 - connect/QR pairing
 - status polling
 - sync triggering
-- contact browsing/search
+- contact browsing/search (ordered by latest activity)
+- click a contact to view latest cached conversation (read-only)
 
 Troubleshooting:
 

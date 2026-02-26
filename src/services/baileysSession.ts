@@ -11,10 +11,19 @@ import makeWASocket, {
 import {Boom} from "@hapi/boom";
 import type {AppConfig} from "../config.js";
 import {AppError} from "../errors.js";
-import type {AccountStatus, ContactListQuery, ContactListResult, ContactRecord, SyncRunStatus} from "../types/domain.js";
+import type {
+  AccountStatus,
+  ContactListQuery,
+  ContactListResult,
+  ContactRecord,
+  ConversationListQuery,
+  ConversationResult,
+  SyncRunStatus
+} from "../types/domain.js";
 import {nowIso, sleep} from "../utils/time.js";
 import {ContactStore} from "./contactStore.js";
 import {FileRepository} from "./fileRepository.js";
+import {MessageStore} from "./messageStore.js";
 import {generateQrDataUrl} from "./qrService.js";
 
 type WaVersionInfo = {
@@ -46,6 +55,7 @@ interface BaileysSessionOptions {
   logger: Logger;
   fileRepository: FileRepository;
   contactStore: ContactStore;
+  messageStore: MessageStore;
 }
 
 export class BaileysSession {
@@ -95,6 +105,7 @@ export class BaileysSession {
     }
 
     await this.options.contactStore.load();
+    await this.options.messageStore.load();
     this.status.contactCount = this.options.contactStore.count();
 
     const persisted = await this.options.fileRepository.readJson<AccountStatus | null>(this.options.stateFile, null);
@@ -270,11 +281,17 @@ export class BaileysSession {
     return this.options.contactStore.get(jid);
   }
 
+  listConversation(jid: string, query: ConversationListQuery): ConversationResult {
+    return this.options.messageStore.listConversation(jid, query);
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.clearReconnectTimer();
     await this.disconnect();
+    await this.options.messageStore.flush().catch(() => undefined);
     this.options.contactStore.dispose();
+    this.options.messageStore.dispose();
   }
 
   private ensureSyncRun(): Promise<SyncRunStatus> {
@@ -356,6 +373,9 @@ export class BaileysSession {
     }
 
     const finalContactsWritten = await this.options.contactStore.flush();
+    await this.options.messageStore.flush().catch((error) => {
+      this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush message store at sync completion");
+    });
     const sync: SyncRunStatus = {
       syncRunId,
       status: "completed",
@@ -399,6 +419,10 @@ export class BaileysSession {
 
     sock.ev.on("messaging-history.set", (event: any) => {
       void this.handleHistorySyncEvent(event);
+    });
+
+    sock.ev.on("messages.upsert", (event: any) => {
+      void this.handleMessagesUpsertEvent(event);
     });
 
     sock.ev.on("contacts.upsert", (contacts: any[]) => {
@@ -519,14 +543,18 @@ export class BaileysSession {
 
   private async handleHistorySyncEvent(event: any): Promise<void> {
     const contacts = Array.isArray(event?.contacts) ? event.contacts : [];
-    if (contacts.length === 0) {
-      return;
+    const messages = Array.isArray(event?.messages) ? event.messages : [];
+
+    if (contacts.length > 0) {
+      this.recordContactActivity();
+      const result = await this.options.contactStore.upsertRawContacts(contacts, "history_sync");
+      await this.patchStatus({contactCount: result.total});
+      this.logContactEvent("messaging-history.set", contacts.length, result);
     }
 
-    this.recordContactActivity();
-    const result = await this.options.contactStore.upsertRawContacts(contacts, "history_sync");
-    await this.patchStatus({contactCount: result.total});
-    this.logContactEvent("messaging-history.set", contacts.length, result);
+    if (messages.length > 0) {
+      await this.handleMessagesEvent("history_sync", "messaging-history.set:messages", messages);
+    }
   }
 
   private async handleContactsEvent(
@@ -558,6 +586,53 @@ export class BaileysSession {
       this.options.logger.debug(logPayload, "Processed contact event");
     } else {
       this.options.logger.info(logPayload, "Processed contact event");
+    }
+  }
+
+  private async handleMessagesUpsertEvent(event: any): Promise<void> {
+    const messages = Array.isArray(event?.messages) ? event.messages : [];
+    if (messages.length === 0) {
+      return;
+    }
+
+    await this.handleMessagesEvent("messages_upsert", `messages.upsert:${String(event?.type || "unknown")}`, messages);
+  }
+
+  private async handleMessagesEvent(
+    source: "history_sync" | "messages_upsert",
+    eventName: string,
+    messages: any[]
+  ): Promise<void> {
+    const result = await this.options.messageStore.upsertRawMessages(messages, source);
+    if (result.latestActivities.length > 0) {
+      const contactActivityResult = this.options.contactStore.applyMessageActivities(result.latestActivities);
+      if (contactActivityResult.updated > 0) {
+        await this.patchStatus({contactCount: contactActivityResult.total});
+      }
+    }
+
+    this.logMessageEvent(eventName, messages.length, result);
+  }
+
+  private logMessageEvent(
+    eventName: string,
+    inputCount: number,
+    result: {added: number; updated: number; totalMessages: number; latestActivities: unknown[]}
+  ): void {
+    const payload = {
+      accountId: this.options.accountId,
+      eventName,
+      inputCount,
+      added: result.added,
+      updated: result.updated,
+      totalMessages: result.totalMessages,
+      activityPatches: result.latestActivities.length
+    };
+
+    if (this.options.config.logBaileysEvents) {
+      this.options.logger.debug(payload, "Processed message event");
+    } else {
+      this.options.logger.info(payload, "Processed message event");
     }
   }
 

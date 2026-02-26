@@ -58,4 +58,37 @@ describe("ContactStore", () => {
     const contact = store.get("12345@s.whatsapp.net");
     expect(contact?.notify).toBe("Alice");
   });
+
+  it("orders contacts by latest activity first", async () => {
+    await store.upsertRawContacts(
+      [
+        {id: "11111@s.whatsapp.net", notify: "Older"},
+        {id: "22222@s.whatsapp.net", notify: "Newer"}
+      ],
+      "contacts_upsert"
+    );
+
+    store.applyMessageActivities([
+      {
+        jid: "11111@s.whatsapp.net",
+        lastActivityAt: "2026-02-26T10:00:00.000Z",
+        lastMessagePreview: "old",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false
+      },
+      {
+        jid: "22222@s.whatsapp.net",
+        lastActivityAt: "2026-02-26T11:00:00.000Z",
+        lastMessagePreview: "new",
+        lastMessageType: "conversation",
+        lastMessageFromMe: false
+      }
+    ]);
+
+    const page = store.list({limit: 50});
+    expect(page.items.map((item) => item.jid)).toEqual([
+      "22222@s.whatsapp.net",
+      "11111@s.whatsapp.net"
+    ]);
+  });
 });

@@ -3,7 +3,10 @@
     status: null,
     pollTimer: null,
     contactsCursor: null,
-    lastContactsResponse: null
+    lastContactsResponse: null,
+    contactsByJid: new Map(),
+    selectedContactJid: null,
+    loadingConversationJid: null
   };
 
   const ui = {
@@ -25,6 +28,10 @@
     contactsTableBody: document.getElementById("contactsTableBody"),
     nextPageBtn: document.getElementById("nextPageBtn"),
     paginationInfo: document.getElementById("paginationInfo"),
+    conversationTitle: document.getElementById("conversationTitle"),
+    conversationMeta: document.getElementById("conversationMeta"),
+    conversationEmpty: document.getElementById("conversationEmpty"),
+    conversationList: document.getElementById("conversationList"),
     debugLog: document.getElementById("debugLog"),
     clearLogBtn: document.getElementById("clearLogBtn")
   };
@@ -35,6 +42,7 @@
 
   bindEvents();
   renderStatus(null);
+  renderConversationPlaceholder("No conversation selected.", "Click a contact to load recent messages.");
   log("Client ready.");
   if (ui.apiKey.value.trim() === "changeme") {
     log("Reminder: update the API Key field if your server .env API_KEY is not 'changeme'.");
@@ -49,6 +57,12 @@
     ui.logoutBtn.addEventListener("click", () => runAccountAction("POST", "/accounts/{id}/logout", "Logout"));
     ui.loadContactsBtn.addEventListener("click", () => loadContacts({reset: true}));
     ui.nextPageBtn.addEventListener("click", () => loadContacts({reset: false}));
+    ui.contactsSearch.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        loadContacts({reset: true});
+      }
+    });
     ui.clearLogBtn.addEventListener("click", () => {
       ui.debugLog.textContent = "";
     });
@@ -110,6 +124,7 @@
     try {
       if (reset) {
         state.contactsCursor = null;
+        state.contactsByJid = new Map();
       }
 
       const params = new URLSearchParams();
@@ -126,7 +141,13 @@
       state.contactsCursor = response.page && response.page.nextCursor ? response.page.nextCursor : null;
 
       renderContacts(response, {replace: reset});
-      log(`Loaded ${response.items ? response.items.length : 0} contacts`);
+      log(`Loaded ${Array.isArray(response.items) ? response.items.length : 0} contacts`);
+
+      if (reset && Array.isArray(response.items) && response.items.length > 0 && !state.selectedContactJid) {
+        selectContact(response.items[0]);
+      } else {
+        highlightSelectedContactRow();
+      }
     } catch (error) {
       log(`Load contacts failed: ${error.message}`, true);
     }
@@ -136,33 +157,161 @@
     const items = Array.isArray(response.items) ? response.items : [];
     const replace = options && options.replace;
 
+    items.forEach((item) => {
+      if (item && item.jid) {
+        state.contactsByJid.set(item.jid, item);
+      }
+    });
+
     if (replace || !ui.contactsTableBody.dataset.hasRows) {
       ui.contactsTableBody.innerHTML = "";
     }
 
     if (replace && items.length === 0) {
-      ui.contactsTableBody.innerHTML = '<tr><td colspan="4" class="muted">No contacts matched the query.</td></tr>';
+      ui.contactsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No contacts matched the query.</td></tr>';
       ui.contactsTableBody.dataset.hasRows = "";
     } else {
-      if (!replace && ui.contactsTableBody.querySelector('tr td[colspan="4"]')) {
+      if (!replace && ui.contactsTableBody.querySelector('tr td[colspan="5"]')) {
         ui.contactsTableBody.innerHTML = "";
       }
+
       items.forEach((item) => {
         const row = document.createElement("tr");
+        row.className = "contact-row";
+        row.tabIndex = 0;
+        row.dataset.jid = item.jid;
+
         row.innerHTML = [
-          `<td>${escapeHtml(item.displayName || item.notify || item.verifiedName || "(no name)")}</td>`,
+          `<td>${escapeHtml(contactLabel(item))}</td>`,
+          `<td>${escapeHtml(formatDateTime(item.lastActivityAt || item.updatedAt))}</td>`,
+          `<td class="cell-preview">${escapeHtml(formatLastMessagePreview(item))}</td>`,
           `<td class="mono">${escapeHtml(item.phoneNumber || "-")}</td>`,
-          `<td class="mono">${escapeHtml(item.jid || "-")}</td>`,
-          `<td>${escapeHtml(formatDateTime(item.updatedAt))}</td>`
+          `<td class="mono">${escapeHtml(item.jid || "-")}</td>`
         ].join("");
+
+        row.addEventListener("click", () => {
+          selectContact(item);
+        });
+        row.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectContact(item);
+          }
+        });
+
         ui.contactsTableBody.appendChild(row);
       });
+
       ui.contactsTableBody.dataset.hasRows = items.length > 0 ? "true" : "";
+      highlightSelectedContactRow();
     }
 
     const total = response.page && typeof response.page.total === "number" ? response.page.total : null;
     ui.paginationInfo.textContent = total === null ? "" : `Total: ${total}`;
     ui.nextPageBtn.disabled = !state.contactsCursor;
+  }
+
+  function selectContact(item) {
+    if (!item || !item.jid) {
+      return;
+    }
+
+    state.selectedContactJid = item.jid;
+    state.contactsByJid.set(item.jid, item);
+    highlightSelectedContactRow();
+    renderConversationPlaceholder(`Conversation: ${contactLabel(item)}`, "Loading recent messages...");
+    void loadConversation(item);
+  }
+
+  async function loadConversation(contact) {
+    const jid = contact && contact.jid;
+    if (!jid) {
+      return;
+    }
+
+    state.loadingConversationJid = jid;
+
+    try {
+      const response = await request(
+        "GET",
+        `/accounts/${encodeURIComponent(getAccountId())}/contacts/${encodeURIComponent(jid)}/conversation?limit=50`
+      );
+
+      if (state.loadingConversationJid !== jid) {
+        return;
+      }
+
+      renderConversation(response, contact);
+      log(`Loaded ${Array.isArray(response.items) ? response.items.length : 0} messages for ${contactLabel(contact)}`);
+    } catch (error) {
+      if (state.loadingConversationJid !== jid) {
+        return;
+      }
+
+      renderConversationPlaceholder(`Conversation: ${contactLabel(contact)}`, `Failed to load conversation: ${error.message}`);
+      log(`Load conversation failed for ${contactLabel(contact)}: ${error.message}`, true);
+    } finally {
+      if (state.loadingConversationJid === jid) {
+        state.loadingConversationJid = null;
+      }
+    }
+  }
+
+  function renderConversation(response, contact) {
+    const items = Array.isArray(response.items) ? response.items : [];
+    const title = `Conversation: ${contactLabel(contact)}`;
+    const metaParts = [
+      contact && contact.jid ? contact.jid : response.chatJid || "-",
+      response.page && typeof response.page.total === "number" ? `${response.page.total} cached messages` : null,
+      response.page && response.page.hasMore ? "showing latest page" : null
+    ].filter(Boolean);
+
+    ui.conversationTitle.textContent = title;
+    ui.conversationMeta.textContent = metaParts.join(" | ");
+
+    if (items.length === 0) {
+      ui.conversationList.hidden = true;
+      ui.conversationList.innerHTML = "";
+      ui.conversationEmpty.hidden = false;
+      ui.conversationEmpty.textContent = "No cached messages for this contact yet. Wait for history sync or new messages.";
+      return;
+    }
+
+    ui.conversationEmpty.hidden = true;
+    ui.conversationList.hidden = false;
+    ui.conversationList.innerHTML = items
+      .map((item) => {
+        const body = item.text || `[${item.messageType || "message"}]`;
+        const senderLabel = item.fromMe ? "You" : (item.senderJid || item.chatJid || "Unknown");
+        return [
+          `<article class="message-item ${item.fromMe ? "me" : "them"}">`,
+          '  <div class="message-meta">',
+          `    <span>${escapeHtml(senderLabel)}</span>`,
+          `    <span>${escapeHtml(formatDateTime(item.timestamp))}</span>`,
+          "  </div>",
+          `  <div class="message-body">${escapeHtml(body)}</div>`,
+          "</article>"
+        ].join("");
+      })
+      .join("");
+
+    ui.conversationList.scrollTop = ui.conversationList.scrollHeight;
+  }
+
+  function renderConversationPlaceholder(title, message) {
+    ui.conversationTitle.textContent = title || "Conversation";
+    ui.conversationMeta.textContent = message || "";
+    ui.conversationList.hidden = true;
+    ui.conversationList.innerHTML = "";
+    ui.conversationEmpty.hidden = false;
+    ui.conversationEmpty.textContent = message || "No conversation selected.";
+  }
+
+  function highlightSelectedContactRow() {
+    const rows = ui.contactsTableBody.querySelectorAll("tr.contact-row");
+    rows.forEach((row) => {
+      row.classList.toggle("selected", row.dataset.jid === state.selectedContactJid);
+    });
   }
 
   function renderStatus(account) {
@@ -208,10 +357,10 @@
 
   function refreshPollingMode() {
     const account = state.status;
-    const shouldPoll =
+    const shouldPoll = Boolean(
       account &&
-      ["connecting", "qr"].includes(account.connectionState) ||
-      (account && account.sync && account.sync.status === "running");
+      (["connecting", "qr"].includes(account.connectionState) || (account.sync && account.sync.status === "running"))
+    );
 
     if (shouldPoll && !state.pollTimer) {
       state.pollTimer = window.setInterval(() => {
@@ -305,6 +454,24 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     return date.toLocaleString();
+  }
+
+  function contactLabel(item) {
+    return item.displayName || item.notify || item.verifiedName || item.phoneNumber || item.jid || "(no name)";
+  }
+
+  function formatLastMessagePreview(item) {
+    if (item.lastMessagePreview) {
+      const prefix = item.lastMessageFromMe ? "You: " : "";
+      return `${prefix}${item.lastMessagePreview}`;
+    }
+
+    if (item.lastMessageType) {
+      const prefix = item.lastMessageFromMe ? "You: " : "";
+      return `${prefix}[${item.lastMessageType}]`;
+    }
+
+    return "-";
   }
 
   function escapeHtml(value) {

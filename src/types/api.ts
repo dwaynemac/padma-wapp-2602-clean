@@ -1,4 +1,11 @@
-import type {AccountStatus, AccountSummary, ContactListResult, ContactRecord, SyncRunStatus} from "./domain.js";
+import type {
+  AccountStatus,
+  AccountSummary,
+  ContactListResult,
+  ContactRecord,
+  ConversationResult,
+  SyncRunStatus
+} from "./domain.js";
 
 export type ApiErrorCode =
   | "UNAUTHORIZED"
@@ -44,3 +51,5 @@ export interface ContactListResponse extends ContactListResult {}
 export interface ContactResponse {
   item: ContactRecord;
 }
+
+export interface ConversationResponse extends ConversationResult {}

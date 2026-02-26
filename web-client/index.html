@@ -59,35 +59,54 @@
           </div>
         </section>
 
-        <section class="panel">
-          <div class="panel-header">
-            <h2>Contacts</h2>
-            <div class="inline-controls">
-              <input id="contactsSearch" type="search" placeholder="Search name, phone, jid..." />
-              <button id="loadContactsBtn">Load Contacts</button>
+        <section class="panel-stack">
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Contacts</h2>
+                <p class="panel-subtitle">Sorted by latest activity (newest first).</p>
+              </div>
+              <div class="inline-controls">
+                <input id="contactsSearch" type="search" placeholder="Search name, phone, contact id..." />
+                <button id="loadContactsBtn">Load Contacts</button>
+              </div>
             </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Phone</th>
-                  <th>JID</th>
-                  <th>Updated</th>
-                </tr>
-              </thead>
-              <tbody id="contactsTableBody">
-                <tr>
-                  <td colspan="4" class="muted">No contacts loaded yet.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="pagination">
-            <button id="nextPageBtn" disabled>Load Next Page</button>
-            <span id="paginationInfo" class="muted"></span>
-          </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Last Activity</th>
+                    <th>Last Message</th>
+                    <th>Phone</th>
+                    <th>Contact ID</th>
+                  </tr>
+                </thead>
+                <tbody id="contactsTableBody">
+                  <tr>
+                    <td colspan="5" class="muted">No contacts loaded yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <button id="nextPageBtn" disabled>Load Next Page</button>
+              <span id="paginationInfo" class="muted"></span>
+            </div>
+          </section>
+
+          <section class="panel conversation-panel">
+            <div class="panel-header">
+              <div>
+                <h2 id="conversationTitle">Conversation</h2>
+                <p id="conversationMeta" class="panel-subtitle">Click a contact to load recent messages.</p>
+              </div>
+            </div>
+            <div id="conversationEmpty" class="muted conversation-empty">
+              No conversation selected.
+            </div>
+            <div id="conversationList" class="conversation-list" hidden></div>
+          </section>
         </section>
       </section>
 

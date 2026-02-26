@@ -15,6 +15,14 @@ export interface ContactUpsertResult {
   total: number;
 }
 
+export interface ContactActivityPatch {
+  jid: string;
+  lastActivityAt: string;
+  lastMessagePreview: string | null;
+  lastMessageType: string | null;
+  lastMessageFromMe: boolean | null;
+}
+
 interface ContactStoreOptions {
   accountId: string;
   contactsFile: string;
@@ -42,7 +50,13 @@ export class ContactStore {
     );
 
     for (const item of payload.items) {
-      this.contacts.set(item.jid, item);
+      this.contacts.set(item.jid, {
+        ...item,
+        lastActivityAt: item.lastActivityAt ?? null,
+        lastMessagePreview: item.lastMessagePreview ?? null,
+        lastMessageType: item.lastMessageType ?? null,
+        lastMessageFromMe: item.lastMessageFromMe ?? null
+      });
     }
 
     this.loaded = true;
@@ -65,6 +79,46 @@ export class ContactStore {
     return record ? cloneContact(record) : null;
   }
 
+  applyMessageActivities(activities: ContactActivityPatch[]): {updated: number; total: number} {
+    let updated = 0;
+
+    for (const activity of activities) {
+      const direct = this.contacts.get(activity.jid);
+      const existing = direct ?? this.findByPhoneNumberJid(activity.jid);
+      if (!existing) {
+        continue;
+      }
+
+      const currentTs = existing.lastActivityAt ? Date.parse(existing.lastActivityAt) : Number.NaN;
+      const incomingTs = Date.parse(activity.lastActivityAt);
+      if (Number.isNaN(incomingTs)) {
+        continue;
+      }
+
+      if (!Number.isNaN(currentTs) && incomingTs < currentTs) {
+        continue;
+      }
+
+      const next: ContactRecord = {
+        ...existing,
+        lastActivityAt: activity.lastActivityAt,
+        lastMessagePreview: activity.lastMessagePreview,
+        lastMessageType: activity.lastMessageType,
+        lastMessageFromMe: activity.lastMessageFromMe
+      };
+
+      this.contacts.set(existing.jid, next);
+      updated += 1;
+    }
+
+    if (updated > 0) {
+      this.dirty = true;
+      this.scheduleFlush();
+    }
+
+    return {updated, total: this.contacts.size};
+  }
+
   list(query: ContactListQuery): ContactListResult {
     const offset = decodeOffsetCursor(query.cursor);
     const q = query.q?.trim().toLowerCase();
@@ -85,6 +139,18 @@ export class ContactStore {
     }
 
     items.sort((a, b) => {
+      const aActivity = a.lastActivityAt ? Date.parse(a.lastActivityAt) : Number.NaN;
+      const bActivity = b.lastActivityAt ? Date.parse(b.lastActivityAt) : Number.NaN;
+      const aHasActivity = !Number.isNaN(aActivity);
+      const bHasActivity = !Number.isNaN(bActivity);
+      if (aHasActivity || bHasActivity) {
+        if (aHasActivity && !bHasActivity) return -1;
+        if (!aHasActivity && bHasActivity) return 1;
+        if (aHasActivity && bHasActivity && aActivity !== bActivity) {
+          return bActivity - aActivity;
+        }
+      }
+
       const aName = a.displayName || a.notify || a.verifiedName || a.jid;
       const bName = b.displayName || b.notify || b.verifiedName || b.jid;
       return aName.localeCompare(bName) || a.jid.localeCompare(b.jid);
@@ -170,6 +236,21 @@ export class ContactStore {
     }
   }
 
+  private findByPhoneNumberJid(jid: string): ContactRecord | null {
+    const prefix = jid.includes("@") ? jid.split("@")[0] : jid;
+    if (!/^\d+$/.test(prefix)) {
+      return null;
+    }
+
+    for (const contact of this.contacts.values()) {
+      if (contact.phoneNumber === prefix) {
+        return contact;
+      }
+    }
+
+    return null;
+  }
+
   private scheduleFlush(): void {
     if (this.flushTimer) {
       return;
@@ -230,6 +311,10 @@ export function normalizeContact(
     isBusiness: Boolean(rawVerified ?? existing?.verifiedName),
     isGroup: jid.endsWith("@g.us"),
     isMe: typeof raw.isMe === "boolean" ? raw.isMe : existing?.isMe ?? false,
+    lastActivityAt: existing?.lastActivityAt ?? null,
+    lastMessagePreview: existing?.lastMessagePreview ?? null,
+    lastMessageType: existing?.lastMessageType ?? null,
+    lastMessageFromMe: existing?.lastMessageFromMe ?? null,
     updatedAt: nowIso(),
     source
   };
@@ -254,6 +339,10 @@ function mergeContacts(existing: ContactRecord, incoming: ContactRecord): Contac
     verifiedName: incoming.verifiedName ?? existing.verifiedName,
     isBusiness: incoming.isBusiness || existing.isBusiness,
     isMe: incoming.isMe || existing.isMe,
+    lastActivityAt: existing.lastActivityAt,
+    lastMessagePreview: existing.lastMessagePreview,
+    lastMessageType: existing.lastMessageType,
+    lastMessageFromMe: existing.lastMessageFromMe,
     source: incoming.source,
     updatedAt: incoming.updatedAt
   };

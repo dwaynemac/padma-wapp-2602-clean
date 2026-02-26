@@ -8,6 +8,7 @@ Express + TypeScript API server for loading WhatsApp contacts from multiple What
 - QR pairing flow (polling via REST)
 - Cached contact storage per account
 - Contact retrieval APIs for CRM integration
+- Read-only cached conversation previews for selected contacts
 - Verbose development logging for debugging
 
 Out of scope:
@@ -146,6 +147,7 @@ Per account (`DATA_DIR/accounts/<accountId>/`):
 
 - `auth/` Baileys multi-file auth state
 - `contacts.json` normalized cached contacts
+- `messages.json` bounded read-only message cache (recent messages per chat)
 - `state.json` persisted status/sync metadata
 
 ## Development Logging (Verbose by Default)
@@ -178,6 +180,11 @@ Log file:
 4. Poll until `connectionState` becomes `open`
 5. `POST /accounts/<accountId>/sync`
 6. `GET /accounts/<accountId>/contacts`
+
+The example `/web-client/` now:
+
+- shows contacts ordered by latest activity
+- lets you click a contact to view the latest cached conversation (read-only)
 
 ## Testing
 

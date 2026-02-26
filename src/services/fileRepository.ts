@@ -7,6 +7,7 @@ export interface AccountPaths {
   baseDir: string;
   authDir: string;
   contactsFile: string;
+  messagesFile: string;
   stateFile: string;
 }
 
@@ -19,6 +20,7 @@ export class FileRepository {
       baseDir,
       authDir: path.join(baseDir, "auth"),
       contactsFile: path.join(baseDir, "contacts.json"),
+      messagesFile: path.join(baseDir, "messages.json"),
       stateFile: path.join(baseDir, "state.json")
     };
   }

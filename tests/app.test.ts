@@ -3,7 +3,7 @@ import request from "supertest";
 import {createApp} from "../src/app.js";
 import type {AppConfig} from "../src/config.js";
 import type {AccountManagerPort} from "../src/services/accountManager.js";
-import type {AccountStatus, ContactListResult, ContactRecord} from "../src/types/domain.js";
+import type {AccountStatus, ContactListResult, ContactRecord, ConversationResult} from "../src/types/domain.js";
 import type {SyncTriggerResult} from "../src/services/baileysSession.js";
 import {describeIfSocketTestsEnabled} from "./apiHelpers.js";
 
@@ -46,6 +46,10 @@ function sampleContact(): ContactRecord {
     isBusiness: false,
     isGroup: false,
     isMe: false,
+    lastActivityAt: null,
+    lastMessagePreview: null,
+    lastMessageType: null,
+    lastMessageFromMe: null,
     updatedAt: new Date().toISOString(),
     source: "contacts_upsert"
   };
@@ -63,6 +67,30 @@ function sampleSyncResult(): SyncTriggerResult {
     httpStatus: 200,
     sync: sampleStatus().sync,
     account: sampleStatus()
+  };
+}
+
+function sampleConversation(): ConversationResult {
+  return {
+    chatJid: "123@s.whatsapp.net",
+    items: [
+      {
+        accountId: "acct1",
+        chatJid: "123@s.whatsapp.net",
+        messageId: "m1",
+        senderJid: "123@s.whatsapp.net",
+        fromMe: false,
+        timestamp: new Date().toISOString(),
+        text: "hello",
+        messageType: "conversation",
+        source: "messages_upsert"
+      }
+    ],
+    page: {
+      limit: 50,
+      total: 1,
+      hasMore: false
+    }
   };
 }
 
@@ -99,6 +127,7 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
     listContacts: jest.fn().mockResolvedValue(sampleContactList()),
     getContact: jest.fn().mockResolvedValue(sampleContact()),
+    getConversation: jest.fn().mockResolvedValue(sampleConversation()),
     shutdown: jest.fn().mockResolvedValue(undefined)
   };
 }
@@ -144,5 +173,11 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
     const oneRes = await request(app).get("/accounts/acct1/contacts/123%40s.whatsapp.net").set(headers);
     expect(oneRes.status).toBe(200);
     expect(oneRes.body.item.jid).toBe("123@s.whatsapp.net");
+
+    const convoRes = await request(app)
+      .get("/accounts/acct1/contacts/123%40s.whatsapp.net/conversation?limit=20")
+      .set(headers);
+    expect(convoRes.status).toBe(200);
+    expect(convoRes.body.chatJid).toBe("123@s.whatsapp.net");
   });
 });

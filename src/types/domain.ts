@@ -17,6 +17,10 @@ export interface ContactRecord {
   isBusiness: boolean;
   isGroup: boolean;
   isMe: boolean;
+  lastActivityAt: string | null;
+  lastMessagePreview: string | null;
+  lastMessageType: string | null;
+  lastMessageFromMe: boolean | null;
   updatedAt: string;
   source: "history_sync" | "contacts_upsert" | "contacts_update";
 }
@@ -69,5 +73,31 @@ export interface ContactListResult {
     nextCursor: string | null;
     limit: number;
     total: number;
+  };
+}
+
+export interface ConversationListQuery {
+  limit: number;
+}
+
+export interface ConversationMessageRecord {
+  accountId: string;
+  chatJid: string;
+  messageId: string;
+  senderJid: string | null;
+  fromMe: boolean;
+  timestamp: string;
+  text: string | null;
+  messageType: string;
+  source: "history_sync" | "messages_upsert";
+}
+
+export interface ConversationResult {
+  chatJid: string;
+  items: ConversationMessageRecord[];
+  page: {
+    limit: number;
+    total: number;
+    hasMore: boolean;
   };
 }
