@@ -13,6 +13,7 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY scripts ./scripts
 COPY web-client ./web-client
 
 RUN npm run build
