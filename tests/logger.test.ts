@@ -4,7 +4,7 @@ import type {AppConfig} from "../src/config.js";
 function baseConfig(): AppConfig {
   return {
     nodeEnv: "development",
-    port: 3000,
+    port: 3333,
     apiKey: "changeme",
     corsOrigin: "*",
     dataDir: "/tmp/data",

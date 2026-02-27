@@ -32,7 +32,7 @@ This is the shortest reliable flow to get contacts into a CRM.
 
 Base URL examples:
 
-- `http://localhost:3000`
+- `http://localhost:3333`
 - `https://your-host.example.com`
 
 All API endpoints require:
@@ -51,7 +51,7 @@ Public endpoints:
 Set variables:
 
 ```bash
-BASE_URL="http://localhost:3000"
+BASE_URL="http://localhost:3333"
 API_KEY="changeme"
 ACCOUNT_ID="crm_account_1"
 ```
@@ -722,7 +722,7 @@ Common errors:
 ## Minimal JavaScript Client Example
 
 ```js
-const baseUrl = "http://localhost:3000";
+const baseUrl = "http://localhost:3333";
 const apiKey = "changeme";
 
 async function api(path, options = {}) {

@@ -34,6 +34,6 @@ COPY --from=build /app/web-client ./web-client
 # /app/logs is optional for file logging if explicitly enabled.
 RUN mkdir -p /data /app/logs
 
-EXPOSE 3000
+EXPOSE 3333
 
 CMD ["node", "dist/src/server.js"]

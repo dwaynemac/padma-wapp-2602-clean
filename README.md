@@ -70,7 +70,7 @@ cp .env.example .env
 4. Set at least:
 
 - `API_KEY`
-- `PORT` (optional, default `3000`)
+- `PORT` (optional, default `3333`)
 - `DATA_DIR` (optional, default `./data`)
 
 ## Run (Development)
@@ -88,14 +88,14 @@ asdf exec npm run dev
 Server endpoints:
 
 - Health: `GET /health`
-- Example client (served by the API): `http://localhost:3000/web-client/`
+- Example client (served by the API): `http://localhost:3333/web-client/`
 
 Important:
 
 - Use the trailing slash (`/web-client/`) or the server will redirect there.
 - `GET /web-client/` does **not** require `x-api-key`.
 - The demo UI pre-fills API key `changeme`; change it if your `.env` uses a different `API_KEY`.
-- If you see `{"error":"unauthorized"}` at `/web-client/`, you are probably hitting a different server/process on port `3000` (this project returns a different error shape) or the wrong port.
+- If you see `{"error":"unauthorized"}` at `/web-client/`, you are probably hitting a different server/process on port `3333` (this project returns a different error shape) or the wrong port.
 - In development/test, `.env` values now override inherited shell env vars to reduce hidden `API_KEY` mismatches.
 - Use the `asdf`-pinned Node 20+ runtime for Baileys connection/pairing reliability.
 
@@ -177,7 +177,7 @@ Required:
 Core:
 
 - `NODE_ENV` (`development`, `test`, `production`)
-- `PORT` (default `3000`)
+- `PORT` (default `3333`)
 - `CORS_ORIGIN` (default `*`)
 - `DATA_DIR` (default `./data`)
 - `STORE_WRITE_MS` (default `10000`)
@@ -286,13 +286,13 @@ Tests cover:
 
 This is usually one of these issues:
 
-1. You are hitting a different process on port `3000` (common if another `node server.js` is already running).
+1. You are hitting a different process on port `3333` (common if another `node server.js` is already running).
 2. You started a different project in the same terminal tab.
 3. You opened the wrong host/port in the browser.
 
 Quick checks:
 
-1. Open `http://localhost:3000/health` and confirm it returns `service: "wapp-contacts-api"`.
+1. Open `http://localhost:3333/health` and confirm it returns `service: "wapp-contacts-api"`.
 2. Start this project with:
 
 ```bash

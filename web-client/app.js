@@ -45,7 +45,7 @@
     clearLogBtn: document.getElementById("clearLogBtn")
   };
 
-  ui.apiBaseUrl.value = localStorage.getItem("demo.apiBaseUrl") || window.location.origin || "http://localhost:3000";
+  ui.apiBaseUrl.value = localStorage.getItem("demo.apiBaseUrl") || window.location.origin || "http://localhost:3333";
   ui.apiKey.value = localStorage.getItem("demo.apiKey") || "changeme";
   ui.accountId.value = localStorage.getItem("demo.accountId") || "crm_account_1";
   ui.avatarQualitySelect.value = localStorage.getItem("demo.avatarQuality") || "low";

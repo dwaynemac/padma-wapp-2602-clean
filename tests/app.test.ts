@@ -117,7 +117,7 @@ function sampleContactAvatar(
 function testConfig(): AppConfig {
   return {
     nodeEnv: "test",
-    port: 3000,
+    port: 3333,
     apiKey: "secret",
     corsOrigin: "*",
     dataDir: "/tmp/test",

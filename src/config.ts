@@ -68,7 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const logLevel = env.LOG_LEVEL && env.LOG_LEVEL.trim() ? env.LOG_LEVEL.trim() : defaultLogLevel(nodeEnv);
   const logPrettyDefault = nodeEnv === "development";
   const logBaileysEventsDefault = nodeEnv === "development";
-  const port = parseNumber(env.PORT, 3000, "PORT");
+  const port = parseNumber(env.PORT, 3333, "PORT");
   const apiKey = env.API_KEY?.trim() || "changeme";
 
   return {
