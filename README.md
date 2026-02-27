@@ -106,6 +106,8 @@ npm run build
 npm start
 ```
 
+`npm run build` now also copies the example client assets from `web-client/` to `dist/web-client/` so `/web-client/` works in compiled (`npm start`) mode.
+
 Or explicitly through `asdf`:
 
 ```bash
