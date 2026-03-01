@@ -8,6 +8,7 @@ Express + TypeScript API server for loading WhatsApp contacts from multiple What
 - QR pairing flow (polling via REST)
 - Cached contact storage per account
 - Contact retrieval APIs for CRM integration
+- Read-only WhatsApp Business contact tags (chat labels)
 - On-demand contact/group avatar URL lookup
 - Read-only cached conversation previews for selected contacts
 - Verbose development logging for debugging
@@ -152,6 +153,7 @@ With `DATA_DIR=/data`, this preserves across redeploys/restarts:
 
 - WhatsApp auth/session state (`auth/`)
 - contact cache (`contacts.json`)
+- label cache (`labels.json`)
 - LID-to-PN mapping cache (`jid-mappings.json`)
 - read-only message cache (`messages.json`)
 
@@ -203,6 +205,7 @@ Per account (`DATA_DIR/accounts/<accountId>/`):
 
 - `auth/` Baileys multi-file auth state
 - `contacts.json` normalized cached contacts
+- `labels.json` read-only cached WhatsApp Business labels and chat associations
 - `jid-mappings.json` best-effort persisted LID<->PN mappings used for canonicalization/alias lookups
 - `messages.json` bounded read-only message cache (recent messages per chat)
 - `state.json` persisted status/sync metadata
@@ -238,6 +241,7 @@ Log file:
 5. `POST /accounts/<accountId>/sync`
 6. `GET /accounts/<accountId>/contacts`
 7. Optional: `GET /accounts/<accountId>/contacts/<jid>/avatar?quality=low|high`
+8. Optional: `GET /accounts/<accountId>/contacts/<jid>` to read `tags[]` (chat labels with `colorHex`)
 
 The example `/web-client/` now:
 
@@ -272,7 +276,10 @@ Tests cover:
 - Contact availability is event-driven; the sync endpoint now triggers a Baileys app-state resync and then stabilizes/snapshots the cached contacts (there is no direct “fetch all contacts” RPC).
 - The server best-effort canonicalizes recoverable LID contacts/chats to PN JIDs (`@s.whatsapp.net`) and accepts mapped LID aliases on contact/conversation reads.
 - The same LID alias resolution is used for on-demand avatar fetches (`GET /accounts/:accountId/contacts/:jid/avatar`).
+- The same alias resolution behavior is used when reading contact tags from `GET /accounts/:accountId/contacts/:jid`.
 - LID<->PN mappings are learned from message key `remoteJidAlt`/`participantAlt`, contact `phoneNumber` fields, Baileys internal mapping cache, and (when emitted) `lid-mapping.update`.
+- Contact tags are read-only and event-driven from Baileys label events (`labels.edit` and `labels.association`).
+- Tag responses include `colorHex` (not numeric color IDs) and only include chat-level associations (`label_jid`).
 - Contact names are primarily populated from WhatsApp/Baileys contact events; when those names are missing, the server may best-effort backfill `displayName` from inbound sender metadata (for example `pushName`) while preserving `notify`/`verifiedName`.
 - Avatar URLs are fetched on demand from WhatsApp/Baileys and are not persisted in `contacts.json` (they may expire and can be blocked by contact privacy settings).
 - Some contacts may still appear as phone numbers only if no eligible inbound message metadata has been seen for that contact.

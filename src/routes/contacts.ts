@@ -38,8 +38,7 @@ export function createContactsRouter({accountManager, logger}: ContactsRouterDep
       const accountId = assertValidAccountId(req.params.accountId);
       const jid = decodeURIComponent(req.params.jid);
       routeLogger.debug({accountId, jid}, "Contact fetch request");
-      const item = await accountManager.getContact(accountId, jid);
-      const payload: ContactResponse = {item};
+      const payload: ContactResponse = await accountManager.getContactWithTags(accountId, jid);
       res.json(payload);
     } catch (error) {
       next(error);

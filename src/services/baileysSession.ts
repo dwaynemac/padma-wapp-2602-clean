@@ -18,6 +18,7 @@ import type {
   ContactListQuery,
   ContactListResult,
   ContactRecord,
+  ContactWithTagsResult,
   ConversationListQuery,
   ConversationResult,
   SyncRunStatus
@@ -25,7 +26,8 @@ import type {
 import {nowIso, sleep} from "../utils/time.js";
 import {ContactStore} from "./contactStore.js";
 import {FileRepository} from "./fileRepository.js";
-import {JidMappingStore} from "./jidMappingStore.js";
+import {JidMappingStore, isLidJid, isPnUserJid} from "./jidMappingStore.js";
+import {LabelStore} from "./labelStore.js";
 import {MessageStore} from "./messageStore.js";
 import {generateQrDataUrl} from "./qrService.js";
 
@@ -60,6 +62,7 @@ interface BaileysSessionOptions {
   jidMappingStore: JidMappingStore;
   contactStore: ContactStore;
   messageStore: MessageStore;
+  labelStore: LabelStore;
 }
 
 export class BaileysSession {
@@ -111,6 +114,7 @@ export class BaileysSession {
     await this.options.jidMappingStore.load();
     await this.options.contactStore.load();
     await this.options.messageStore.load();
+    await this.options.labelStore.load();
     this.status.contactCount = this.options.contactStore.count();
 
     const persisted = await this.options.fileRepository.readJson<AccountStatus | null>(this.options.stateFile, null);
@@ -286,6 +290,17 @@ export class BaileysSession {
     return this.options.contactStore.get(jid);
   }
 
+  getContactWithTags(jid: string): ContactWithTagsResult | null {
+    const contact = this.options.contactStore.get(jid);
+    if (!contact) {
+      return null;
+    }
+
+    const tagLookupJids = collectTagLookupJids(contact.jid, this.options.jidMappingStore);
+    const tags = this.options.labelStore.listTagsForChatJids(tagLookupJids);
+    return {item: contact, tags};
+  }
+
   async getContactAvatar(jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult | null> {
     await this.initialize();
 
@@ -346,9 +361,11 @@ export class BaileysSession {
     await this.disconnect();
     await this.options.jidMappingStore.flush().catch(() => undefined);
     await this.options.messageStore.flush().catch(() => undefined);
+    await this.options.labelStore.flush().catch(() => undefined);
     this.options.jidMappingStore.dispose();
     this.options.contactStore.dispose();
     this.options.messageStore.dispose();
+    this.options.labelStore.dispose();
   }
 
   private ensureSyncRun(): Promise<SyncRunStatus> {
@@ -436,6 +453,9 @@ export class BaileysSession {
     await this.options.messageStore.flush().catch((error) => {
       this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush message store at sync completion");
     });
+    await this.options.labelStore.flush().catch((error) => {
+      this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush label store at sync completion");
+    });
     const sync: SyncRunStatus = {
       syncRunId,
       status: "completed",
@@ -495,6 +515,14 @@ export class BaileysSession {
 
     sock.ev.on("contacts.update", (contacts: any[]) => {
       void this.handleContactsEvent("contacts_update", "contacts.update", contacts);
+    });
+
+    sock.ev.on("labels.edit", (label: unknown) => {
+      this.handleLabelsEditEvent(label);
+    });
+
+    sock.ev.on("labels.association", (event: unknown) => {
+      this.handleLabelsAssociationEvent(event);
     });
   }
 
@@ -651,6 +679,31 @@ export class BaileysSession {
     } else {
       this.options.logger.info(logPayload, "Processed contact event");
     }
+  }
+
+  private handleLabelsEditEvent(label: unknown): void {
+    const changed = this.options.labelStore.applyLabelEdit(label);
+    if (!changed) {
+      return;
+    }
+
+    this.options.logger.debug(
+      {accountId: this.options.accountId, eventName: "labels.edit"},
+      "Processed label edit event"
+    );
+  }
+
+  private handleLabelsAssociationEvent(event: unknown): void {
+    const raw = event as {type?: unknown; association?: {type?: unknown}};
+    const changed = this.options.labelStore.applyAssociationEvent(event);
+    if (!changed) {
+      return;
+    }
+
+    this.options.logger.debug(
+      {accountId: this.options.accountId, eventName: "labels.association", associationType: raw.association?.type, type: raw.type},
+      "Processed label association event"
+    );
   }
 
   private async handleMessagesUpsertEvent(event: any): Promise<void> {
@@ -835,6 +888,35 @@ export class BaileysSession {
       );
     }
   }
+}
+
+function collectTagLookupJids(jid: string, mappingStore: JidMappingStore): string[] {
+  const set = new Set<string>();
+  const normalized = typeof jid === "string" ? jid.trim() : "";
+  if (!normalized) {
+    return [];
+  }
+
+  set.add(normalized);
+  set.add(mappingStore.canonicalizeAnyJid(normalized));
+
+  if (isLidJid(normalized)) {
+    const pn = mappingStore.getPnForLid(normalized);
+    if (pn) {
+      set.add(pn);
+      for (const lid of mappingStore.getLidsForPn(pn)) {
+        set.add(lid);
+      }
+    }
+  }
+
+  if (isPnUserJid(normalized)) {
+    for (const lid of mappingStore.getLidsForPn(normalized)) {
+      set.add(lid);
+    }
+  }
+
+  return [...set];
 }
 
 function normalizeAvatarUrl(value: unknown): string | null {

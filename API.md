@@ -8,6 +8,7 @@ Scope of this API:
 - Pair accounts via QR (REST polling flow)
 - Trigger/stabilize contact sync
 - Read normalized cached contacts
+- Read WhatsApp Business chat tags for contacts (read-only)
 - Read cached conversation messages (read-only)
 - Fetch on-demand avatar URLs (JSON URL, not image bytes)
 
@@ -575,6 +576,8 @@ Behavior:
 
 - Accepts canonical PN JID or mapped LID alias
 - Resolves to the cached canonical record when possible
+- Returns `tags` for chat-level WhatsApp Business labels associated with the contact chat
+- Tag data is event-driven (`labels.edit` + `labels.association`) and can be temporarily empty while events are still syncing
 
 Response:
 
@@ -596,9 +599,25 @@ Response:
     "lastMessageFromMe": false,
     "updatedAt": "2026-02-25T18:09:58.000Z",
     "source": "contacts_upsert"
-  }
+  },
+  "tags": [
+    {
+      "id": "12",
+      "name": "VIP",
+      "colorHex": "#25D366",
+      "predefinedId": "1"
+    }
+  ]
 }
 ```
+
+Tag notes:
+
+- `tags` is always present.
+- `tags` can be an empty array.
+- Only chat-level label associations are returned (`label_jid`).
+- Message-level labels (`label_message`) are intentionally not included.
+- `colorHex` is returned instead of the numeric WhatsApp label color ID.
 
 URL encoding example:
 

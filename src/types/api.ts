@@ -3,7 +3,7 @@ import type {
   AccountSummary,
   ContactAvatarResult,
   ContactListResult,
-  ContactRecord,
+  ContactWithTagsResult,
   ConversationResult,
   SyncRunStatus
 } from "./domain.js";
@@ -49,9 +49,7 @@ export interface SyncResponse {
 
 export interface ContactListResponse extends ContactListResult {}
 
-export interface ContactResponse {
-  item: ContactRecord;
-}
+export interface ContactResponse extends ContactWithTagsResult {}
 
 export interface ContactAvatarResponse extends ContactAvatarResult {}
 

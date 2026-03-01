@@ -10,6 +10,7 @@ import type {
   ContactAvatarResult,
   ContactListResult,
   ContactRecord,
+  ContactWithTagsResult,
   ConversationResult
 } from "../src/types/domain.js";
 import type {SyncTriggerResult} from "../src/services/baileysSession.js";
@@ -67,6 +68,20 @@ function sampleContactList(): ContactListResult {
   return {
     items: [sampleContact()],
     page: {nextCursor: null, limit: 50, total: 1}
+  };
+}
+
+function sampleContactWithTags(): ContactWithTagsResult {
+  return {
+    item: sampleContact(),
+    tags: [
+      {
+        id: "12",
+        name: "VIP",
+        colorHex: "#25D366",
+        predefinedId: "1"
+      }
+    ]
   };
 }
 
@@ -147,6 +162,7 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
     listContacts: jest.fn().mockResolvedValue(sampleContactList()),
     getContact: jest.fn().mockResolvedValue(sampleContact()),
+    getContactWithTags: jest.fn().mockResolvedValue(sampleContactWithTags()),
     getContactAvatar: jest.fn().mockResolvedValue(sampleContactAvatar()),
     getConversation: jest.fn().mockResolvedValue(sampleConversation()),
     shutdown: jest.fn().mockResolvedValue(undefined)
@@ -194,6 +210,10 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
     const oneRes = await request(app).get("/accounts/acct1/contacts/123%40s.whatsapp.net").set(headers);
     expect(oneRes.status).toBe(200);
     expect(oneRes.body.item.jid).toBe("123@s.whatsapp.net");
+    expect(oneRes.body.tags).toHaveLength(1);
+    expect(oneRes.body.tags[0].colorHex).toBe("#25D366");
+    expect(oneRes.body.tags[0].color).toBeUndefined();
+    expect(manager.getContactWithTags).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net");
 
     const avatarRes = await request(app)
       .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar?quality=high")

@@ -9,12 +9,14 @@ import type {
   ContactListQuery,
   ContactListResult,
   ContactRecord,
+  ContactWithTagsResult,
   ConversationListQuery,
   ConversationResult
 } from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {ContactStore} from "./contactStore.js";
 import {JidMappingStore} from "./jidMappingStore.js";
+import {LabelStore} from "./labelStore.js";
 import {MessageStore} from "./messageStore.js";
 import {BaileysSession, type SyncTriggerResult} from "./baileysSession.js";
 import {FileRepository} from "./fileRepository.js";
@@ -30,6 +32,7 @@ export interface AccountManagerPort {
   syncContacts(accountId: string): Promise<SyncTriggerResult>;
   listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
   getContact(accountId: string, jid: string): Promise<ContactRecord>;
+  getContactWithTags(accountId: string, jid: string): Promise<ContactWithTagsResult>;
   getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult>;
   getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult>;
   shutdown(): Promise<void>;
@@ -117,6 +120,16 @@ export class AccountManager implements AccountManagerPort {
     return contact;
   }
 
+  async getContactWithTags(accountId: string, jid: string): Promise<ContactWithTagsResult> {
+    const session = await this.getOrCreateSession(accountId, false);
+    const result = session.getContactWithTags(jid);
+    if (!result) {
+      throw new AppError(404, "BAD_REQUEST", "Contact not found");
+    }
+
+    return result;
+  }
+
   async getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult> {
     const session = await this.getOrCreateSession(accountId, false);
     const avatar = await session.getContactAvatar(jid, quality);
@@ -198,6 +211,13 @@ export class AccountManager implements AccountManagerPort {
       logger: this.logger.child({component: "messages", accountId: normalizedAccountId}),
       storeWriteMs: this.config.storeWriteMs
     });
+    const labelStore = new LabelStore({
+      accountId: normalizedAccountId,
+      labelsFile: paths.labelsFile,
+      fileRepository: this.fileRepository,
+      logger: this.logger.child({component: "labels", accountId: normalizedAccountId}),
+      storeWriteMs: this.config.storeWriteMs
+    });
 
     const session = new BaileysSession({
       accountId: normalizedAccountId,
@@ -208,7 +228,8 @@ export class AccountManager implements AccountManagerPort {
       fileRepository: this.fileRepository,
       jidMappingStore,
       contactStore,
-      messageStore
+      messageStore,
+      labelStore
     });
 
     await session.initialize();

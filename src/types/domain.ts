@@ -25,6 +25,18 @@ export interface ContactRecord {
   source: "history_sync" | "contacts_upsert" | "contacts_update";
 }
 
+export interface ContactTag {
+  id: string;
+  name: string;
+  colorHex: string | null;
+  predefinedId?: string;
+}
+
+export interface ContactWithTagsResult {
+  item: ContactRecord;
+  tags: ContactTag[];
+}
+
 export interface SyncRunStatus {
   syncRunId: string | null;
   status: SyncState;
