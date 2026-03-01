@@ -225,22 +225,55 @@ Returned by most account endpoints inside `{ "account": ... }`.
 }
 ```
 
-`connectionState` values:
+`connectionState` values (all possible account connection statuses):
 
-- `idle` not connecting
-- `connecting` socket starting / handshake in progress
-- `qr` QR available for pairing
-- `open` connected
-- `close` disconnected (may reconnect automatically if unexpected)
-- `logged_out` WhatsApp session logged out; requires QR pairing again
-- `error` reconnect attempts exhausted / terminal error state
+- `idle`:
+  - Meaning: No active socket connection attempt is running.
+  - Typical when: Account was just created/loaded, or app restarted before reconnect.
+  - What to do: Call `POST /accounts/:accountId/connect` to start pairing/connection.
+- `connecting`:
+  - Meaning: Socket startup/handshake is in progress.
+  - Typical when: Right after calling `POST /accounts/:accountId/connect`, or during auto-reconnect.
+  - What to do: Keep polling `GET /accounts/:accountId/status`.
+- `qr`:
+  - Meaning: Pairing QR is available in `account.qr` and `account.qrDataUrl`.
+  - Typical when: Account is not yet authenticated on WhatsApp.
+  - What to do: Show the QR to the user and keep polling until state changes to `open`.
+- `open`:
+  - Meaning: Session is connected and usable for sync/read operations.
+  - Typical when: Pairing/auth succeeded and socket is healthy.
+  - What to do: Trigger/poll sync as needed, then read contacts.
+- `close`:
+  - Meaning: Connection is currently closed.
+  - Typical when: Manual `POST /disconnect`, transient network issue, or temporary socket close.
+  - What to do: If this was not intentional, keep polling because auto-reconnect may move state back to `connecting`/`open`.
+- `logged_out`:
+  - Meaning: WhatsApp credentials/session are no longer valid for this account.
+  - Typical when: User logged out from device/session or API `POST /logout` was called.
+  - What to do: Call `POST /accounts/:accountId/connect` and complete QR pairing again.
+- `error`:
+  - Meaning: Reconnect attempts were exhausted and session entered a terminal error state.
+  - Typical when: Repeated unexpected connection failures.
+  - What to do: Call `POST /accounts/:accountId/connect` to start a fresh connect attempt, then monitor status.
 
-`sync.status` values:
+`sync.status` values (all possible account sync statuses):
 
-- `idle`
-- `running`
-- `completed`
-- `failed`
+- `idle`:
+  - Meaning: No sync run is active.
+  - Typical when: Before first sync, or after restart without an in-flight run.
+  - What to do: Call `POST /accounts/:accountId/sync` when you need refresh.
+- `running`:
+  - Meaning: A sync run is in progress and contact cache is being stabilized.
+  - Typical when: Shortly after `POST /accounts/:accountId/sync` returns `202`.
+  - What to do: Continue polling `GET /accounts/:accountId/status`.
+- `completed`:
+  - Meaning: Last sync run finished successfully.
+  - Typical when: Sync settled and cache snapshot was persisted.
+  - What to do: Read contacts from `GET /accounts/:accountId/contacts`.
+- `failed`:
+  - Meaning: Last sync run ended with an error.
+  - Typical when: Unexpected failure during sync flow.
+  - What to do: Check `account.sync.error`, ensure `connectionState` is `open`, and retry `POST /accounts/:accountId/sync`.
 
 ### `ContactRecord`
 
