@@ -16,6 +16,11 @@ Out of scope:
 
 - Sending WhatsApp messages
 
+Persistence note:
+
+- Cached contacts, labels, JID mappings, messages, and account status are stored in `DATA_DIR/app.sqlite`.
+- Baileys auth credentials remain on disk under `DATA_DIR/accounts/<accountId>/auth/`.
+
 For server setup/deployment details, see `README.md`.
 
 ## Quick Start (Integration)

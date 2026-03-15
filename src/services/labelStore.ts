@@ -1,7 +1,6 @@
 import type {Logger} from "pino";
 import type {ContactTag} from "../types/domain.js";
-import {nowIso} from "../utils/time.js";
-import {FileRepository} from "./fileRepository.js";
+import {SqliteRepository} from "./sqliteRepository.js";
 
 interface StoredLabel {
   id: string;
@@ -11,16 +10,9 @@ interface StoredLabel {
   predefinedId: string | null;
 }
 
-interface PersistedLabelStore {
-  labels: StoredLabel[];
-  chatAssociations: Array<{chatId: string; labelIds: string[]}>;
-  updatedAt: string;
-}
-
 interface LabelStoreOptions {
   accountId: string;
-  labelsFile: string;
-  fileRepository: FileRepository;
+  sqliteRepository: SqliteRepository;
   logger: Logger;
   storeWriteMs: number;
 }
@@ -62,10 +54,7 @@ export class LabelStore {
       return;
     }
 
-    const payload = await this.options.fileRepository.readJson<PersistedLabelStore>(
-      this.options.labelsFile,
-      {labels: [], chatAssociations: [], updatedAt: nowIso()}
-    );
+    const payload = await this.options.sqliteRepository.readLabels(this.options.accountId);
 
     this.labels.clear();
     this.chatAssociations.clear();
@@ -261,11 +250,10 @@ export class LabelStore {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([chatId, labelIds]) => ({chatId, labelIds: [...labelIds].sort((a, b) => a.localeCompare(b))}));
 
-    await this.options.fileRepository.writeJsonAtomic(this.options.labelsFile, {
+    await this.options.sqliteRepository.replaceLabelsSnapshot(this.options.accountId, {
       labels,
-      chatAssociations,
-      updatedAt: nowIso()
-    } satisfies PersistedLabelStore);
+      chatAssociations
+    });
 
     this.dirty = false;
     this.options.logger.debug(

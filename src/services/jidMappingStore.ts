@@ -1,18 +1,11 @@
 import type {Logger} from "pino";
-import {nowIso} from "../utils/time.js";
-import {FileRepository} from "./fileRepository.js";
+import {SqliteRepository} from "./sqliteRepository.js";
 
 export type JidMappingSource = "message_key_alt" | "signal_repository" | "lid_mapping_event" | "contact_phone_number";
 
-interface PersistedJidMappingStore {
-  items: Array<{lid: string; pn: string}>;
-  updatedAt: string;
-}
-
 interface JidMappingStoreOptions {
   accountId: string;
-  jidMappingsFile: string;
-  fileRepository: FileRepository;
+  sqliteRepository: SqliteRepository;
   logger: Logger;
   storeWriteMs: number;
 }
@@ -31,15 +24,11 @@ export class JidMappingStore {
       return;
     }
 
-    const payload = await this.options.fileRepository.readJson<PersistedJidMappingStore>(
-      this.options.jidMappingsFile,
-      {items: [], updatedAt: nowIso()}
-    );
-
     this.lidToPn.clear();
     this.pnToLids.clear();
 
-    for (const item of payload.items || []) {
+    const items = await this.options.sqliteRepository.readJidMappings(this.options.accountId);
+    for (const item of items) {
       if (!item || typeof item !== "object") {
         continue;
       }
@@ -156,10 +145,7 @@ export class JidMappingStore {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([lid, pn]) => ({lid, pn}));
 
-    await this.options.fileRepository.writeJsonAtomic(this.options.jidMappingsFile, {
-      items,
-      updatedAt: nowIso()
-    } satisfies PersistedJidMappingStore);
+    await this.options.sqliteRepository.replaceJidMappingsSnapshot(this.options.accountId, items);
 
     this.dirty = false;
     this.options.logger.debug(
@@ -246,4 +232,3 @@ export function normalizePnUserJid(value: unknown): string | null {
 
   return `${digits}@s.whatsapp.net`;
 }
-

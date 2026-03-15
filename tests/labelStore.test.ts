@@ -2,23 +2,21 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import pino from "pino";
-import {FileRepository} from "../src/services/fileRepository.js";
 import {LabelStore} from "../src/services/labelStore.js";
+import {SqliteRepository} from "../src/services/sqliteRepository.js";
 
 describe("LabelStore", () => {
   let tempDir: string;
-  let labelsFile: string;
-  let fileRepository: FileRepository;
+  let sqliteRepository: SqliteRepository;
   let store: LabelStore;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wapp-label-store-"));
-    labelsFile = path.join(tempDir, "labels.json");
-    fileRepository = new FileRepository(pino({level: "silent"}));
+    sqliteRepository = new SqliteRepository(path.join(tempDir, "app.sqlite"), pino({level: "silent"}));
+    await sqliteRepository.initialize();
     store = new LabelStore({
       accountId: "acct1",
-      labelsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -28,6 +26,7 @@ describe("LabelStore", () => {
   afterEach(async () => {
     await store.flush();
     store.dispose();
+    sqliteRepository.close();
     await fs.rm(tempDir, {recursive: true, force: true});
   });
 
@@ -96,8 +95,7 @@ describe("LabelStore", () => {
 
     const reloaded = new LabelStore({
       accountId: "acct1",
-      labelsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });

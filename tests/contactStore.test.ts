@@ -3,33 +3,29 @@ import os from "node:os";
 import path from "node:path";
 import pino from "pino";
 import {normalizeContact, ContactStore} from "../src/services/contactStore.js";
-import {FileRepository} from "../src/services/fileRepository.js";
 import {JidMappingStore} from "../src/services/jidMappingStore.js";
+import {SqliteRepository} from "../src/services/sqliteRepository.js";
 
 describe("ContactStore", () => {
   let tempDir: string;
-  let contactsFile: string;
-  let jidMappingsFile: string;
+  let sqliteRepository: SqliteRepository;
   let mappingStore: JidMappingStore;
   let store: ContactStore;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wapp-contact-store-"));
-    contactsFile = path.join(tempDir, "contacts.json");
-    jidMappingsFile = path.join(tempDir, "jid-mappings.json");
-    const fileRepository = new FileRepository(pino({level: "silent"}));
+    sqliteRepository = new SqliteRepository(path.join(tempDir, "app.sqlite"), pino({level: "silent"}));
+    await sqliteRepository.initialize();
     mappingStore = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
     await mappingStore.load();
     store = new ContactStore({
       accountId: "acct1",
-      contactsFile,
-      fileRepository,
+      sqliteRepository,
       jidMappingStore: mappingStore,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
@@ -42,6 +38,7 @@ describe("ContactStore", () => {
     mappingStore.dispose();
     await store.flush();
     store.dispose();
+    sqliteRepository.close();
     await fs.rm(tempDir, {recursive: true, force: true});
   });
 

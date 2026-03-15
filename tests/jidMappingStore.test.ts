@@ -2,29 +2,28 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import pino from "pino";
-import {FileRepository} from "../src/services/fileRepository.js";
 import {JidMappingStore} from "../src/services/jidMappingStore.js";
+import {SqliteRepository} from "../src/services/sqliteRepository.js";
 
 describe("JidMappingStore", () => {
   let tempDir: string;
-  let jidMappingsFile: string;
-  let fileRepository: FileRepository;
+  let sqliteRepository: SqliteRepository;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wapp-jid-mapping-store-"));
-    jidMappingsFile = path.join(tempDir, "jid-mappings.json");
-    fileRepository = new FileRepository(pino({level: "silent"}));
+    sqliteRepository = new SqliteRepository(path.join(tempDir, "app.sqlite"), pino({level: "silent"}));
+    await sqliteRepository.initialize();
   });
 
   afterEach(async () => {
+    sqliteRepository.close();
     await fs.rm(tempDir, {recursive: true, force: true});
   });
 
   it("stores and reloads mappings from disk", async () => {
     const store = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -36,8 +35,7 @@ describe("JidMappingStore", () => {
 
     const reloaded = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -51,8 +49,7 @@ describe("JidMappingStore", () => {
   it("normalizes bare digit phone numbers to PN jids", async () => {
     const store = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -66,8 +63,7 @@ describe("JidMappingStore", () => {
   it("ignores invalid pairs", async () => {
     const store = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -82,8 +78,7 @@ describe("JidMappingStore", () => {
   it("returns inverse aliases for a PN", async () => {
     const store = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
@@ -96,4 +91,3 @@ describe("JidMappingStore", () => {
     store.dispose();
   });
 });
-

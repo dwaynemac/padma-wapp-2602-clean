@@ -3,34 +3,30 @@ import os from "node:os";
 import path from "node:path";
 import pino from "pino";
 import "../src/runtime/polyfills.js";
-import {FileRepository} from "../src/services/fileRepository.js";
 import {JidMappingStore} from "../src/services/jidMappingStore.js";
 import {MessageStore} from "../src/services/messageStore.js";
+import {SqliteRepository} from "../src/services/sqliteRepository.js";
 
 describe("MessageStore", () => {
   let tempDir: string;
-  let jidMappingsFile: string;
-  let messagesFile: string;
+  let sqliteRepository: SqliteRepository;
   let mappingStore: JidMappingStore;
   let store: MessageStore;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wapp-message-store-"));
-    jidMappingsFile = path.join(tempDir, "jid-mappings.json");
-    messagesFile = path.join(tempDir, "messages.json");
-    const fileRepository = new FileRepository(pino({level: "silent"}));
+    sqliteRepository = new SqliteRepository(path.join(tempDir, "app.sqlite"), pino({level: "silent"}));
+    await sqliteRepository.initialize();
     mappingStore = new JidMappingStore({
       accountId: "acct1",
-      jidMappingsFile,
-      fileRepository,
+      sqliteRepository,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
     });
     await mappingStore.load();
     store = new MessageStore({
       accountId: "acct1",
-      messagesFile,
-      fileRepository,
+      sqliteRepository,
       jidMappingStore: mappingStore,
       logger: pino({level: "silent"}),
       storeWriteMs: 5
@@ -43,6 +39,7 @@ describe("MessageStore", () => {
     mappingStore.dispose();
     await store.flush();
     store.dispose();
+    sqliteRepository.close();
     await fs.rm(tempDir, {recursive: true, force: true});
   });
 

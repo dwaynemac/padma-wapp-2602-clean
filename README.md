@@ -17,13 +17,13 @@ Out of scope:
 
 - Sending WhatsApp messages
 - WebSocket/SSE APIs
-- External database storage (v1 uses filesystem persistence)
 
 ## Tech Stack
 
 - Node.js + Express
 - TypeScript
 - [`baileys` (official package)](https://github.com/WhiskeySockets/Baileys)
+- SQLite + `better-sqlite3`
 - Pino + pino-http logging
 - Jest + Supertest tests
 
@@ -151,13 +151,10 @@ Attach one Railway Volume to this service and mount it at:
 
 With `DATA_DIR=/data`, this preserves across redeploys/restarts:
 
-- WhatsApp auth/session state (`auth/`)
-- contact cache (`contacts.json`)
-- label cache (`labels.json`)
-- LID-to-PN mapping cache (`jid-mappings.json`)
-- read-only message cache (`messages.json`)
+- WhatsApp auth/session state (`accounts/<accountId>/auth/`)
+- app-owned cached data and account state (`app.sqlite`)
 
-Without a volume, the service will still run, but WhatsApp pairing/auth and caches will be lost on restart/redeploy.
+Without a volume, the service will still run, but WhatsApp pairing/auth and SQLite-backed caches will be lost on restart/redeploy.
 
 ### Healthcheck
 
@@ -201,14 +198,15 @@ Logging:
 
 ## Data Directory Layout
 
-Per account (`DATA_DIR/accounts/<accountId>/`):
+Within `DATA_DIR/`:
 
-- `auth/` Baileys multi-file auth state
-- `contacts.json` normalized cached contacts
-- `labels.json` read-only cached WhatsApp Business labels and chat associations
-- `jid-mappings.json` best-effort persisted LID<->PN mappings used for canonicalization/alias lookups
-- `messages.json` bounded read-only message cache (recent messages per chat)
-- `state.json` persisted status/sync metadata
+- `app.sqlite` SQLite database for contacts, labels, JID mappings, cached messages, and persisted account status
+- `accounts/<accountId>/auth/` Baileys multi-file auth state
+
+Migration note:
+
+- On startup, the server imports legacy `contacts.json`, `labels.json`, `jid-mappings.json`, `messages.json`, and `state.json` files into `app.sqlite` once per account if the database does not already have that account.
+- The legacy JSON files are left in place as backup and are no longer written after migration.
 
 ## Development Logging (Verbose by Default)
 
@@ -281,7 +279,7 @@ Tests cover:
 - Contact tags are read-only and event-driven from Baileys label events (`labels.edit` and `labels.association`).
 - Tag responses include `colorHex` (not numeric color IDs) and only include chat-level associations (`label_jid`).
 - Contact names are primarily populated from WhatsApp/Baileys contact events; when those names are missing, the server may best-effort backfill `displayName` from inbound sender metadata (for example `pushName`) while preserving `notify`/`verifiedName`.
-- Avatar URLs are fetched on demand from WhatsApp/Baileys and are not persisted in `contacts.json` (they may expire and can be blocked by contact privacy settings).
+- Avatar URLs are fetched on demand from WhatsApp/Baileys and are not persisted in SQLite contact records (they may expire and can be blocked by contact privacy settings).
 - Some contacts may still appear as phone numbers only if no eligible inbound message metadata has been seen for that contact.
 - Some contacts/chats may still remain as LIDs if WhatsApp/Baileys has not provided a reliable PN mapping for them yet.
 - Sessions are not auto-connected on server startup in v1.

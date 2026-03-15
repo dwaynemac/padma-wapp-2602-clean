@@ -5,18 +5,12 @@ import type {
   ConversationMessageRecord,
   ConversationResult
 } from "../types/domain.js";
-import {nowIso} from "../utils/time.js";
-import {FileRepository} from "./fileRepository.js";
+import {SqliteRepository} from "./sqliteRepository.js";
 import {JidMappingStore, isLidJid, isPnUserJid, normalizePnUserJid} from "./jidMappingStore.js";
 
 const MAX_MESSAGES_PER_CHAT = 120;
 const MAX_PREVIEW_LENGTH = 240;
 const MAX_BEST_EFFORT_NAME_LENGTH = 120;
-
-interface PersistedMessageStore {
-  chats: Record<string, ConversationMessageRecord[]>;
-  updatedAt: string;
-}
 
 export interface MessageActivityPatch {
   jid: string;
@@ -40,8 +34,7 @@ export interface MessageUpsertOptions {
 
 interface MessageStoreOptions {
   accountId: string;
-  messagesFile: string;
-  fileRepository: FileRepository;
+  sqliteRepository: SqliteRepository;
   jidMappingStore?: JidMappingStore;
   logger: Logger;
   storeWriteMs: number;
@@ -60,21 +53,19 @@ export class MessageStore {
       return;
     }
 
-    const payload = await this.options.fileRepository.readJson<PersistedMessageStore>(
-      this.options.messagesFile,
-      {chats: {}, updatedAt: nowIso()}
-    );
+    const messages = await this.options.sqliteRepository.readMessages(this.options.accountId);
+    const byChat = new Map<string, ConversationMessageRecord[]>();
+    for (const item of messages) {
+      const chatItems = byChat.get(item.chatJid) || [];
+      chatItems.push(item);
+      byChat.set(item.chatJid, chatItems);
+    }
 
-    for (const [chatJid, items] of Object.entries(payload.chats || {})) {
-      if (!Array.isArray(items)) {
-        continue;
-      }
-
+    for (const [chatJid, items] of byChat.entries()) {
       this.messagesByChat.set(
         chatJid,
         items
-          .filter((item) => item && typeof item === "object")
-          .map((item) => ({...(item as ConversationMessageRecord)}))
+          .map((item) => ({...item}))
           .sort(compareMessagesAsc)
           .slice(-MAX_MESSAGES_PER_CHAT)
       );
@@ -240,15 +231,14 @@ export class MessageStore {
       this.flushTimer = null;
     }
 
-    const chats: Record<string, ConversationMessageRecord[]> = {};
+    const messages: ConversationMessageRecord[] = [];
     for (const [chatJid, items] of this.messagesByChat.entries()) {
-      chats[chatJid] = items.map((item) => ({...item}));
+      for (const item of items) {
+        messages.push({...item, chatJid});
+      }
     }
 
-    await this.options.fileRepository.writeJsonAtomic(this.options.messagesFile, {
-      chats,
-      updatedAt: nowIso()
-    } satisfies PersistedMessageStore);
+    await this.options.sqliteRepository.replaceMessagesSnapshot(this.options.accountId, messages);
     this.dirty = false;
     this.options.logger.debug(
       {

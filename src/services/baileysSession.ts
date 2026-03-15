@@ -30,6 +30,7 @@ import {JidMappingStore, isLidJid, isPnUserJid} from "./jidMappingStore.js";
 import {LabelStore} from "./labelStore.js";
 import {MessageStore} from "./messageStore.js";
 import {generateQrDataUrl} from "./qrService.js";
+import {SqliteRepository} from "./sqliteRepository.js";
 
 type WaVersionInfo = {
   version: number[];
@@ -55,10 +56,10 @@ export interface SyncTriggerResult {
 interface BaileysSessionOptions {
   accountId: string;
   authDir: string;
-  stateFile: string;
   config: AppConfig;
   logger: Logger;
   fileRepository: FileRepository;
+  sqliteRepository: SqliteRepository;
   jidMappingStore: JidMappingStore;
   contactStore: ContactStore;
   messageStore: MessageStore;
@@ -117,7 +118,7 @@ export class BaileysSession {
     await this.options.labelStore.load();
     this.status.contactCount = this.options.contactStore.count();
 
-    const persisted = await this.options.fileRepository.readJson<AccountStatus | null>(this.options.stateFile, null);
+    const persisted = await this.options.sqliteRepository.readAccountStatus(this.options.accountId);
     if (persisted) {
       this.status = {
         ...persisted,
@@ -849,7 +850,7 @@ export class BaileysSession {
     this.persistPromise = this.persistPromise
       .catch(() => undefined)
       .then(async () => {
-        await this.options.fileRepository.writeJsonAtomic(this.options.stateFile, this.status);
+        await this.options.sqliteRepository.writeAccountStatus(this.status);
       });
 
     await this.persistPromise;

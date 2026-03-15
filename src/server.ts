@@ -6,6 +6,7 @@ import {createLogger} from "./logger.js";
 import {createApp} from "./app.js";
 import {FileRepository} from "./services/fileRepository.js";
 import {AccountManager} from "./services/accountManager.js";
+import {SqliteRepository} from "./services/sqliteRepository.js";
 
 async function main(): Promise<void> {
   dotenv.config({
@@ -26,7 +27,8 @@ async function main(): Promise<void> {
   );
 
   const fileRepository = new FileRepository(logger.child({component: "storage"}));
-  const accountManager = new AccountManager(config, logger, fileRepository);
+  const sqliteRepository = new SqliteRepository(`${config.dataDir}/app.sqlite`, logger.child({component: "sqlite"}));
+  const accountManager = new AccountManager(config, logger, fileRepository, sqliteRepository);
   await accountManager.initialize();
 
   const app = createApp({config, logger, accountManager, startedAtMs});

@@ -2,13 +2,8 @@ import type {Logger} from "pino";
 import type {ContactListQuery, ContactListResult, ContactRecord} from "../types/domain.js";
 import {decodeOffsetCursor, encodeOffsetCursor} from "../utils/pagination.js";
 import {nowIso} from "../utils/time.js";
-import {FileRepository} from "./fileRepository.js";
 import {JidMappingStore, isLidJid, isPnUserJid, normalizePnUserJid} from "./jidMappingStore.js";
-
-interface PersistedContactStore {
-  items: ContactRecord[];
-  updatedAt: string;
-}
+import {SqliteRepository} from "./sqliteRepository.js";
 
 export interface ContactUpsertResult {
   added: number;
@@ -27,8 +22,7 @@ export interface ContactActivityPatch {
 
 interface ContactStoreOptions {
   accountId: string;
-  contactsFile: string;
-  fileRepository: FileRepository;
+  sqliteRepository: SqliteRepository;
   jidMappingStore?: JidMappingStore;
   logger: Logger;
   storeWriteMs: number;
@@ -47,12 +41,8 @@ export class ContactStore {
       return;
     }
 
-    const payload = await this.options.fileRepository.readJson<PersistedContactStore>(
-      this.options.contactsFile,
-      {items: [], updatedAt: nowIso()}
-    );
-
-    for (const item of payload.items) {
+    const items = await this.options.sqliteRepository.readContacts(this.options.accountId);
+    for (const item of items) {
       this.contacts.set(item.jid, {
         ...item,
         lastActivityAt: item.lastActivityAt ?? null,
@@ -263,12 +253,10 @@ export class ContactStore {
       this.flushTimer = null;
     }
 
-    const payload: PersistedContactStore = {
-      items: [...this.contacts.values()],
-      updatedAt: nowIso()
-    };
-
-    await this.options.fileRepository.writeJsonAtomic(this.options.contactsFile, payload);
+    await this.options.sqliteRepository.replaceContactsSnapshot(
+      this.options.accountId,
+      [...this.contacts.values()]
+    );
     this.dirty = false;
     this.options.logger.debug(
       {accountId: this.options.accountId, count: this.contacts.size},
