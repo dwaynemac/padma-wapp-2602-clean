@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import {loadConfig, configForLog} from "./config.js";
 import {createLogger} from "./logger.js";
 import {createApp} from "./app.js";
-import {FileRepository} from "./services/fileRepository.js";
+import {AuthFileRepository} from "./services/authFileRepository.js";
 import {AccountManager} from "./services/accountManager.js";
 import {SqliteRepository} from "./services/sqliteRepository.js";
 
@@ -26,9 +26,9 @@ async function main(): Promise<void> {
     "Starting wapp-contacts-api"
   );
 
-  const fileRepository = new FileRepository(logger.child({component: "storage"}));
+  const authFileRepository = new AuthFileRepository(logger.child({component: "auth-fs"}));
   const sqliteRepository = new SqliteRepository(`${config.dataDir}/app.sqlite`, logger.child({component: "sqlite"}));
-  const accountManager = new AccountManager(config, logger, fileRepository, sqliteRepository);
+  const accountManager = new AccountManager(config, logger, authFileRepository, sqliteRepository);
   await accountManager.initialize();
 
   const app = createApp({config, logger, accountManager, startedAtMs});

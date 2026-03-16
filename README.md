@@ -203,11 +203,6 @@ Within `DATA_DIR/`:
 - `app.sqlite` SQLite database for contacts, labels, JID mappings, cached messages, and persisted account status
 - `accounts/<accountId>/auth/` Baileys multi-file auth state
 
-Migration note:
-
-- On startup, the server imports legacy `contacts.json`, `labels.json`, `jid-mappings.json`, `messages.json`, and `state.json` files into `app.sqlite` once per account if the database does not already have that account.
-- The legacy JSON files are left in place as backup and are no longer written after migration.
-
 ## Development Logging (Verbose by Default)
 
 In `NODE_ENV=development`, the server logs at `debug` level and emits detailed events for:

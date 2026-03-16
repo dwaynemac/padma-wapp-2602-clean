@@ -1,9 +1,9 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type {Logger} from "pino";
 import type {AccountStatus, AccountSummary, ContactRecord, ConversationMessageRecord} from "../types/domain.js";
 import {nowIso} from "../utils/time.js";
-import {FileRepository} from "./fileRepository.js";
 
 type AccountRow = {
   account_id: string;
@@ -72,14 +72,6 @@ export interface LabelSnapshot {
   chatAssociations: Array<{chatId: string; labelIds: string[]}>;
 }
 
-export interface LegacyAccountSnapshot {
-  contacts: ContactRecord[];
-  jidMappings: Array<{lid: string; pn: string}>;
-  messages: ConversationMessageRecord[];
-  labels: LabelSnapshot;
-  status: AccountStatus | null;
-}
-
 export class SqliteRepository {
   private db: Database.Database | null = null;
 
@@ -94,9 +86,7 @@ export class SqliteRepository {
     }
 
     const startedAt = Date.now();
-    const dirPath = path.dirname(this.dbFile);
-    const fileRepository = new FileRepository(this.logger);
-    await fileRepository.ensureDir(dirPath);
+    await fs.mkdir(path.dirname(this.dbFile), {recursive: true});
 
     const db = new Database(this.dbFile);
     db.pragma("journal_mode = WAL");
@@ -514,164 +504,6 @@ export class SqliteRepository {
       labels: snapshot.labels.length,
       chats: snapshot.chatAssociations.length
     };
-  }
-
-  async importLegacyAccount(accountId: string, snapshot: LegacyAccountSnapshot): Promise<boolean> {
-    const hasData = Boolean(
-      snapshot.status
-      || snapshot.contacts.length > 0
-      || snapshot.jidMappings.length > 0
-      || snapshot.messages.length > 0
-      || snapshot.labels.labels.length > 0
-      || snapshot.labels.chatAssociations.length > 0
-    );
-
-    if (!hasData) {
-      return false;
-    }
-
-    const db = this.requireDb();
-    const now = nowIso();
-
-    db.transaction((nextSnapshot: LegacyAccountSnapshot) => {
-      const createdAt = nextSnapshot.status?.createdAt || now;
-      this.ensureAccountRow(accountId, createdAt);
-      db.prepare("DELETE FROM label_chat_associations WHERE account_id = ?").run(accountId);
-      db.prepare("DELETE FROM labels WHERE account_id = ?").run(accountId);
-      db.prepare("DELETE FROM messages WHERE account_id = ?").run(accountId);
-      db.prepare("DELETE FROM jid_mappings WHERE account_id = ?").run(accountId);
-      db.prepare("DELETE FROM contacts WHERE account_id = ?").run(accountId);
-
-      if (nextSnapshot.contacts.length > 0) {
-        const insertContact = db.prepare(`
-          INSERT INTO contacts (
-            account_id, jid, phone_number, display_name, notify, verified_name, is_business, is_group, is_me,
-            last_activity_at, last_message_preview, last_message_type, last_message_from_me, updated_at, source
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const item of nextSnapshot.contacts) {
-          insertContact.run(
-            accountId,
-            item.jid,
-            item.phoneNumber,
-            item.displayName,
-            item.notify,
-            item.verifiedName,
-            toDbBoolean(item.isBusiness),
-            toDbBoolean(item.isGroup),
-            toDbBoolean(item.isMe),
-            item.lastActivityAt,
-            item.lastMessagePreview,
-            item.lastMessageType,
-            toNullableDbBoolean(item.lastMessageFromMe),
-            item.updatedAt,
-            item.source
-          );
-        }
-      }
-
-      if (nextSnapshot.jidMappings.length > 0) {
-        const insertMapping = db.prepare(`
-          INSERT INTO jid_mappings (account_id, lid, pn)
-          VALUES (?, ?, ?)
-        `);
-        for (const item of nextSnapshot.jidMappings) {
-          insertMapping.run(accountId, item.lid, item.pn);
-        }
-      }
-
-      if (nextSnapshot.messages.length > 0) {
-        const insertMessage = db.prepare(`
-          INSERT INTO messages (
-            account_id, chat_jid, message_id, sender_jid, from_me, timestamp, text, message_type, source
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const item of nextSnapshot.messages) {
-          insertMessage.run(
-            accountId,
-            item.chatJid,
-            item.messageId,
-            item.senderJid,
-            toDbBoolean(item.fromMe),
-            item.timestamp,
-            item.text,
-            item.messageType,
-            item.source
-          );
-        }
-      }
-
-      if (nextSnapshot.labels.labels.length > 0) {
-        const insertLabel = db.prepare(`
-          INSERT INTO labels (account_id, id, name, color, deleted, predefined_id)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `);
-        for (const item of nextSnapshot.labels.labels) {
-          insertLabel.run(
-            accountId,
-            item.id,
-            item.name,
-            item.color,
-            toDbBoolean(item.deleted),
-            item.predefinedId
-          );
-        }
-      }
-
-      if (nextSnapshot.labels.chatAssociations.length > 0) {
-        const insertAssociation = db.prepare(`
-          INSERT INTO label_chat_associations (account_id, chat_id, label_id)
-          VALUES (?, ?, ?)
-        `);
-        for (const association of nextSnapshot.labels.chatAssociations) {
-          for (const labelId of association.labelIds) {
-            insertAssociation.run(accountId, association.chatId, labelId);
-          }
-        }
-      }
-
-      const importedStatus = nextSnapshot.status
-        ? {
-            ...nextSnapshot.status,
-            contactCount: nextSnapshot.contacts.length,
-            updatedAt: nextSnapshot.status.updatedAt || now
-          }
-        : null;
-
-      db.prepare(`
-        UPDATE accounts
-        SET created_at = ?,
-            connection_state = ?,
-            contact_count = ?,
-            last_sync_completed_at = ?,
-            updated_at = ?,
-            status_json = ?
-        WHERE account_id = ?
-      `).run(
-        importedStatus?.createdAt || createdAt,
-        importedStatus?.connectionState || "idle",
-        nextSnapshot.contacts.length,
-        importedStatus?.sync.completedAt || null,
-        importedStatus?.updatedAt || now,
-        importedStatus ? JSON.stringify(importedStatus) : null,
-        accountId
-      );
-    })(snapshot);
-
-    this.logger.info(
-      {
-        accountId,
-        contacts: snapshot.contacts.length,
-        mappings: snapshot.jidMappings.length,
-        messages: snapshot.messages.length,
-        labels: snapshot.labels.labels.length,
-        chatsWithLabels: snapshot.labels.chatAssociations.length,
-        hasStatus: Boolean(snapshot.status)
-      },
-      "Imported legacy account data into SQLite"
-    );
-
-    return true;
   }
 
   private requireDb(): Database.Database {

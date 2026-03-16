@@ -19,8 +19,8 @@ import {JidMappingStore} from "./jidMappingStore.js";
 import {LabelStore} from "./labelStore.js";
 import {MessageStore} from "./messageStore.js";
 import {BaileysSession, type SyncTriggerResult} from "./baileysSession.js";
-import {FileRepository} from "./fileRepository.js";
-import {type LegacyAccountSnapshot, SqliteRepository} from "./sqliteRepository.js";
+import {AuthFileRepository} from "./authFileRepository.js";
+import {SqliteRepository} from "./sqliteRepository.js";
 
 export interface AccountManagerPort {
   initialize(): Promise<void>;
@@ -47,21 +47,20 @@ export class AccountManager implements AccountManagerPort {
   constructor(
     private readonly config: AppConfig,
     private readonly logger: Logger,
-    private readonly fileRepository: FileRepository,
+    private readonly authFileRepository: AuthFileRepository,
     private readonly sqliteRepository: SqliteRepository
   ) {}
 
   async initialize(): Promise<void> {
-    await this.fileRepository.ensureDir(this.config.dataDir);
-    await this.fileRepository.ensureDir(`${this.config.dataDir}/accounts`);
+    await this.authFileRepository.ensureDirectory(this.config.dataDir);
+    await this.authFileRepository.ensureAccountsDirectory(this.config.dataDir);
     await this.sqliteRepository.initialize();
-    await this.importLegacyAccounts();
   }
 
   async listAccounts(): Promise<AccountSummary[]> {
     await this.initialize();
     const ids = new Set<string>(await this.sqliteRepository.listAccountIds());
-    for (const id of await this.fileRepository.listAccountIds(this.config.dataDir)) {
+    for (const id of await this.authFileRepository.listAccountIds(this.config.dataDir)) {
       ids.add(id);
     }
     for (const id of this.sessions.keys()) {
@@ -185,15 +184,15 @@ export class AccountManager implements AccountManagerPort {
       return existing;
     }
 
-    const paths = this.fileRepository.accountPaths(this.config.dataDir, normalizedAccountId);
-    const baseExists = await this.fileRepository.exists(paths.baseDir);
+    const paths = this.authFileRepository.authPaths(this.config.dataDir, normalizedAccountId);
+    const baseExists = await this.authFileRepository.pathExists(paths.baseDir);
     const dbExists = await this.sqliteRepository.hasAccount(normalizedAccountId);
 
     if (!baseExists && !dbExists && !createIfMissing) {
       throw new AppError(404, "ACCOUNT_NOT_FOUND", `Account '${normalizedAccountId}' does not exist`);
     }
 
-    await this.fileRepository.ensureAccountDirectories(this.config.dataDir, normalizedAccountId);
+    await this.authFileRepository.ensureAuthDirectory(this.config.dataDir, normalizedAccountId);
     const jidMappingStore = new JidMappingStore({
       accountId: normalizedAccountId,
       sqliteRepository: this.sqliteRepository,
@@ -226,7 +225,7 @@ export class AccountManager implements AccountManagerPort {
       authDir: paths.authDir,
       config: this.config,
       logger: this.logger.child({component: "account", accountId: normalizedAccountId}),
-      fileRepository: this.fileRepository,
+      authFileRepository: this.authFileRepository,
       sqliteRepository: this.sqliteRepository,
       jidMappingStore,
       contactStore,
@@ -278,55 +277,6 @@ export class AccountManager implements AccountManagerPort {
 
     this.lockedAccounts.delete(accountId);
   }
-
-  private async importLegacyAccounts(): Promise<void> {
-    const accountIds = await this.fileRepository.listAccountIds(this.config.dataDir);
-
-    for (const accountId of accountIds) {
-      if (await this.sqliteRepository.hasAccount(accountId)) {
-        continue;
-      }
-
-      const snapshot = await this.readLegacyAccountSnapshot(accountId);
-      await this.sqliteRepository.importLegacyAccount(accountId, snapshot);
-    }
-  }
-
-  private async readLegacyAccountSnapshot(accountId: string): Promise<LegacyAccountSnapshot> {
-    const paths = this.fileRepository.accountPaths(this.config.dataDir, accountId);
-
-    const contactsPayload = await this.fileRepository.readJson<{items?: ContactRecord[]}>(
-      paths.contactsFile,
-      {items: []}
-    );
-    const jidMappingsPayload = await this.fileRepository.readJson<{items?: Array<{lid: string; pn: string}>}>(
-      paths.jidMappingsFile,
-      {items: []}
-    );
-    const messagesPayload = await this.fileRepository.readJson<{chats?: Record<string, ConversationResult["items"]>}>(
-      paths.messagesFile,
-      {chats: {}}
-    );
-    const labelsPayload = await this.fileRepository.readJson<{
-      labels?: LegacyAccountSnapshot["labels"]["labels"];
-      chatAssociations?: LegacyAccountSnapshot["labels"]["chatAssociations"];
-    }>(
-      paths.labelsFile,
-      {labels: [], chatAssociations: []}
-    );
-    const status = await this.fileRepository.readJson<AccountStatus | null>(paths.stateFile, null);
-
-    return {
-      contacts: Array.isArray(contactsPayload.items) ? contactsPayload.items : [],
-      jidMappings: Array.isArray(jidMappingsPayload.items) ? jidMappingsPayload.items : [],
-      messages: flattenLegacyMessages(accountId, messagesPayload.chats),
-      labels: {
-        labels: Array.isArray(labelsPayload.labels) ? labelsPayload.labels : [],
-        chatAssociations: Array.isArray(labelsPayload.chatAssociations) ? labelsPayload.chatAssociations : []
-      },
-      status
-    };
-  }
 }
 
 function statusToSummary(status: AccountStatus): AccountSummary {
@@ -347,30 +297,4 @@ function defaultAccountSummary(accountId: string): AccountSummary {
     contactCount: 0,
     lastSyncCompletedAt: null
   };
-}
-
-function flattenLegacyMessages(
-  accountId: string,
-  chats: Record<string, ConversationResult["items"]> | undefined
-): ConversationResult["items"] {
-  if (!chats || typeof chats !== "object") {
-    return [];
-  }
-
-  const items: ConversationResult["items"] = [];
-  for (const [chatJid, messages] of Object.entries(chats)) {
-    if (!Array.isArray(messages)) {
-      continue;
-    }
-
-    for (const message of messages) {
-      items.push({
-        ...message,
-        accountId,
-        chatJid
-      });
-    }
-  }
-
-  return items;
 }

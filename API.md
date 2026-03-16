@@ -472,7 +472,7 @@ Headers:
 
 Behavior:
 
-- Deletes/clears the account auth state (`auth/`)
+- Deletes/clears the account auth state (`DATA_DIR/accounts/<accountId>/auth/`)
 - Preserves cached contacts/messages and account metadata
 - Next `POST /connect` requires QR pairing again
 

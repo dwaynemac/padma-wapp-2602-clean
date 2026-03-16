@@ -25,7 +25,7 @@ import type {
 } from "../types/domain.js";
 import {nowIso, sleep} from "../utils/time.js";
 import {ContactStore} from "./contactStore.js";
-import {FileRepository} from "./fileRepository.js";
+import {AuthFileRepository} from "./authFileRepository.js";
 import {JidMappingStore, isLidJid, isPnUserJid} from "./jidMappingStore.js";
 import {LabelStore} from "./labelStore.js";
 import {MessageStore} from "./messageStore.js";
@@ -58,7 +58,7 @@ interface BaileysSessionOptions {
   authDir: string;
   config: AppConfig;
   logger: Logger;
-  fileRepository: FileRepository;
+  authFileRepository: AuthFileRepository;
   sqliteRepository: SqliteRepository;
   jidMappingStore: JidMappingStore;
   contactStore: ContactStore;
@@ -238,8 +238,8 @@ export class BaileysSession {
       // ignore end errors during logout
     }
 
-    await this.options.fileRepository.removeDir(this.options.authDir);
-    await this.options.fileRepository.ensureDir(this.options.authDir);
+    await this.options.authFileRepository.removeDirectory(this.options.authDir);
+    await this.options.authFileRepository.ensureDirectory(this.options.authDir);
 
     await this.patchStatus({
       connectionState: "logged_out",
