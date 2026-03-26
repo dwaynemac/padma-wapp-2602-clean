@@ -1,4 +1,3 @@
-import {jest} from "@jest/globals";
 import pino from "pino";
 import request from "supertest";
 import {createApp} from "../src/app.js";
@@ -136,11 +135,6 @@ function testConfig(): AppConfig {
     port: 3333,
     apiKey: "secret",
     corsOrigin: "*",
-    appsignalActive: false,
-    appsignalPushApiKey: null,
-    appsignalAppName: null,
-    appsignalAppEnv: "test",
-    appsignalHostname: null,
     dataDir: "/tmp/test",
     storeWriteMs: 10_000,
     syncQuietWindowMs: 2_000,
@@ -155,29 +149,23 @@ function testConfig(): AppConfig {
   };
 }
 
-type AsyncMethod = (...args: any[]) => Promise<any>;
-
-function mockAsyncMethod<T extends AsyncMethod>(value: Awaited<ReturnType<T>>): jest.MockedFunction<T> {
-  return jest.fn((..._args: Parameters<T>) => Promise.resolve(value) as ReturnType<T>) as unknown as jest.MockedFunction<T>;
-}
-
 function fakeManager(): jest.Mocked<AccountManagerPort> {
   const status = sampleStatus();
   return {
-    initialize: mockAsyncMethod<AccountManagerPort["initialize"]>(undefined),
-    listAccounts: mockAsyncMethod<AccountManagerPort["listAccounts"]>([]),
-    ensureAccount: mockAsyncMethod<AccountManagerPort["ensureAccount"]>(status),
-    getStatus: mockAsyncMethod<AccountManagerPort["getStatus"]>(status),
-    connect: mockAsyncMethod<AccountManagerPort["connect"]>(status),
-    disconnect: mockAsyncMethod<AccountManagerPort["disconnect"]>(status),
-    logout: mockAsyncMethod<AccountManagerPort["logout"]>(status),
-    syncContacts: mockAsyncMethod<AccountManagerPort["syncContacts"]>(sampleSyncResult()),
-    listContacts: mockAsyncMethod<AccountManagerPort["listContacts"]>(sampleContactList()),
-    getContact: mockAsyncMethod<AccountManagerPort["getContact"]>(sampleContact()),
-    getContactWithTags: mockAsyncMethod<AccountManagerPort["getContactWithTags"]>(sampleContactWithTags()),
-    getContactAvatar: mockAsyncMethod<AccountManagerPort["getContactAvatar"]>(sampleContactAvatar()),
-    getConversation: mockAsyncMethod<AccountManagerPort["getConversation"]>(sampleConversation()),
-    shutdown: mockAsyncMethod<AccountManagerPort["shutdown"]>(undefined)
+    initialize: jest.fn().mockResolvedValue(undefined),
+    listAccounts: jest.fn().mockResolvedValue([]),
+    ensureAccount: jest.fn().mockResolvedValue(status),
+    getStatus: jest.fn().mockResolvedValue(status),
+    connect: jest.fn().mockResolvedValue(status),
+    disconnect: jest.fn().mockResolvedValue(status),
+    logout: jest.fn().mockResolvedValue(status),
+    syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
+    listContacts: jest.fn().mockResolvedValue(sampleContactList()),
+    getContact: jest.fn().mockResolvedValue(sampleContact()),
+    getContactWithTags: jest.fn().mockResolvedValue(sampleContactWithTags()),
+    getContactAvatar: jest.fn().mockResolvedValue(sampleContactAvatar()),
+    getConversation: jest.fn().mockResolvedValue(sampleConversation()),
+    shutdown: jest.fn().mockResolvedValue(undefined)
   };
 }
 
@@ -294,23 +282,5 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
 
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("BAD_REQUEST");
-  });
-
-  it("returns the existing JSON error envelope for unexpected 500 errors", async () => {
-    const manager = fakeManager();
-    manager.listAccounts.mockRejectedValue(new Error("boom"));
-    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
-
-    const res = await request(app)
-      .get("/accounts")
-      .set({"x-api-key": "secret"});
-
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({
-      error: {
-        code: "INTERNAL_ERROR",
-        message: "Unexpected server error"
-      }
-    });
   });
 });

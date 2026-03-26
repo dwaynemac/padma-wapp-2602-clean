@@ -1,4 +1,3 @@
-import {expressErrorHandler} from "@appsignal/nodejs";
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -88,7 +87,6 @@ export function createApp({config, logger, accountManager, startedAtMs = Date.no
   app.use("/accounts", createContactsRouter({accountManager, logger}));
 
   app.use(notFoundHandler);
-  app.use(expressErrorHandler());
   app.use(createErrorHandler(logger, config.nodeEnv));
 
   return app;

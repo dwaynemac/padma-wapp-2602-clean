@@ -25,7 +25,6 @@ Out of scope:
 - [`baileys` (official package)](https://github.com/WhiskeySockets/Baileys)
 - SQLite + `better-sqlite3`
 - Pino + pino-http logging
-- AppSignal APM for HTTP tracing and automatic 5xx reporting
 - Jest + Supertest tests
 
 Runtime note:
@@ -87,11 +86,6 @@ If you have multiple Node versions installed globally, prefer:
 asdf exec npm run dev
 ```
 
-AppSignal in local development:
-
-- AppSignal stays disabled unless `APPSIGNAL_ACTIVE=true` and both `APPSIGNAL_PUSH_API_KEY` and `APPSIGNAL_APP_NAME` are configured.
-- Once those values are present in `.env`, `npm run dev` uses the same bootstrap path as production and initializes AppSignal before the server loads.
-
 Server endpoints:
 
 - Health: `GET /health`
@@ -122,8 +116,6 @@ asdf exec npm run build
 asdf exec npm start
 ```
 
-The production entrypoint is `dist/src/bootstrap.js`, which initializes AppSignal before importing the server so Express auto-instrumentation can attach cleanly.
-
 ## Railway Deployment (Dockerfile)
 
 This repository includes a Railway-ready `Dockerfile` and `railway.json` so Railway uses the Docker build path and checks `/health`.
@@ -146,11 +138,6 @@ Recommended:
 
 - `CORS_ORIGIN=<your CRM/web client origin>`
 - `LOG_LEVEL=info` (optional; production already defaults to `info`)
-- `APPSIGNAL_ACTIVE=true`
-- `APPSIGNAL_PUSH_API_KEY=<appsignal push api key>`
-- `APPSIGNAL_APP_NAME=wapp-2602`
-- `APPSIGNAL_APP_ENV=production`
-- `APPSIGNAL_HOSTNAME=<optional host label>`
 
 Do not set:
 
@@ -179,8 +166,6 @@ Without a volume, the service will still run, but WhatsApp pairing/auth and SQLi
 - v1 behavior still applies: accounts are not auto-connected on startup
 - Reconnect/pairing can reuse persisted auth only if the volume is mounted correctly at `/data`
 - In production, logs go to stdout by default (`LOG_FILE` defaults to `null`)
-- AppSignal traces Express HTTP requests and reports unhandled `500+` errors
-- This first AppSignal integration does not add custom spans for Baileys/account background work yet
 
 ## Environment Variables
 
@@ -195,14 +180,6 @@ Core:
 - `CORS_ORIGIN` (default `*`)
 - `DATA_DIR` (default `./data`)
 - `STORE_WRITE_MS` (default `10000`)
-
-AppSignal:
-
-- `APPSIGNAL_ACTIVE` (default `false`; APM only turns on when this is `true` and the required AppSignal settings are present)
-- `APPSIGNAL_PUSH_API_KEY` (required when AppSignal is active)
-- `APPSIGNAL_APP_NAME` (required when AppSignal is active)
-- `APPSIGNAL_APP_ENV` (defaults to `NODE_ENV`)
-- `APPSIGNAL_HOSTNAME` (optional host label override)
 
 Sync behavior:
 
