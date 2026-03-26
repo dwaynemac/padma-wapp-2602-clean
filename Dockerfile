@@ -37,4 +37,4 @@ RUN mkdir -p /data /app/logs
 
 EXPOSE 3333
 
-CMD ["node", "dist/src/server.js"]
+CMD ["node", "dist/src/bootstrap.js"]

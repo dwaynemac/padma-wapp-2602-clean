@@ -7,6 +7,11 @@ export interface AppConfig {
   port: number;
   apiKey: string;
   corsOrigin: string;
+  appsignalActive: boolean;
+  appsignalPushApiKey: string | null;
+  appsignalAppName: string | null;
+  appsignalAppEnv: string;
+  appsignalHostname: string | null;
   dataDir: string;
   storeWriteMs: number;
   syncQuietWindowMs: number;
@@ -70,12 +75,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const logBaileysEventsDefault = nodeEnv === "development";
   const port = parseNumber(env.PORT, 3333, "PORT");
   const apiKey = env.API_KEY?.trim() || "changeme";
+  const appsignalPushApiKey = env.APPSIGNAL_PUSH_API_KEY?.trim() || null;
+  const appsignalAppName = env.APPSIGNAL_APP_NAME?.trim() || null;
+  const appsignalAppEnv = env.APPSIGNAL_APP_ENV?.trim() || nodeEnv;
+  const appsignalHostname = env.APPSIGNAL_HOSTNAME?.trim() || null;
+  const appsignalActive = parseBoolean(env.APPSIGNAL_ACTIVE, false) && Boolean(appsignalPushApiKey && appsignalAppName);
 
   return {
     nodeEnv,
     port,
     apiKey,
     corsOrigin: env.CORS_ORIGIN?.trim() || "*",
+    appsignalActive,
+    appsignalPushApiKey,
+    appsignalAppName,
+    appsignalAppEnv,
+    appsignalHostname,
     dataDir: path.resolve(env.DATA_DIR?.trim() || "./data"),
     storeWriteMs: parseNumber(env.STORE_WRITE_MS, 10_000, "STORE_WRITE_MS"),
     syncQuietWindowMs: parseNumber(env.SYNC_QUIET_WINDOW_MS, 2_000, "SYNC_QUIET_WINDOW_MS"),
@@ -95,6 +110,13 @@ export function configForLog(config: AppConfig): Record<string, unknown> {
     nodeEnv: config.nodeEnv,
     port: config.port,
     corsOrigin: config.corsOrigin,
+    appsignal: {
+      active: config.appsignalActive,
+      appName: config.appsignalAppName,
+      appEnv: config.appsignalAppEnv,
+      hostname: config.appsignalHostname,
+      hasPushApiKey: Boolean(config.appsignalPushApiKey)
+    },
     dataDir: config.dataDir,
     storeWriteMs: config.storeWriteMs,
     syncQuietWindowMs: config.syncQuietWindowMs,
