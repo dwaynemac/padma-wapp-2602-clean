@@ -90,7 +90,7 @@ asdf exec npm run dev
 AppSignal in local development:
 
 - AppSignal stays disabled unless `APPSIGNAL_ACTIVE=true` and both `APPSIGNAL_PUSH_API_KEY` and `APPSIGNAL_APP_NAME` are configured.
-- Once those values are present in `.env`, `npm run dev` loads the repo-root `appsignal.cjs` with `NODE_OPTIONS=--require ...` before `tsx` starts the server, matching AppSignal's documented startup pattern.
+- Once those values are present in `.env`, `npm run dev` uses the same bootstrap path as production and initializes AppSignal before the server loads.
 
 Server endpoints:
 
@@ -122,7 +122,7 @@ asdf exec npm run build
 asdf exec npm start
 ```
 
-The production entrypoint is `node --enable-source-maps --require ./appsignal.cjs dist/src/server.js`, which matches AppSignal's documented recommendation to load the AppSignal initializer before the app imports Express.
+The production entrypoint is `dist/src/bootstrap.js`, which initializes AppSignal before importing the server so Express auto-instrumentation can attach cleanly.
 
 ## Railway Deployment (Dockerfile)
 
@@ -181,7 +181,6 @@ Without a volume, the service will still run, but WhatsApp pairing/auth and SQLi
 - In production, logs go to stdout by default (`LOG_FILE` defaults to `null`)
 - AppSignal traces Express HTTP requests and reports unhandled `500+` errors
 - This first AppSignal integration does not add custom spans for Baileys/account background work yet
-- The AppSignal initializer lives at the repo root as `appsignal.cjs` so `npx @appsignal/cli diagnose` can inspect the same startup file used by development and production
 
 ## Environment Variables
 
