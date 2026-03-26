@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "description": "WhatsApp contacts API server using Baileys with an example web client",
-  "main": "dist/src/bootstrap.js",
+  "main": "dist/src/server.js",
   "scripts": {
-    "dev": "tsx watch src/bootstrap.ts",
+    "dev": "NODE_OPTIONS='--require ./appsignal.cjs' tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "postbuild": "node scripts/copy-web-client.mjs",
-    "start": "node dist/src/bootstrap.js",
+    "start": "node --enable-source-maps --require ./appsignal.cjs dist/src/server.js",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
     "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch"
   },

@@ -28,6 +28,7 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
+COPY appsignal.cjs ./appsignal.cjs
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/web-client ./web-client
 
@@ -37,4 +38,4 @@ RUN mkdir -p /data /app/logs
 
 EXPOSE 3333
 
-CMD ["node", "dist/src/bootstrap.js"]
+CMD ["node", "--enable-source-maps", "--require", "./appsignal.cjs", "dist/src/server.js"]

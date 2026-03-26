@@ -175,7 +175,9 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     listContacts: mockAsyncMethod<AccountManagerPort["listContacts"]>(sampleContactList()),
     getContact: mockAsyncMethod<AccountManagerPort["getContact"]>(sampleContact()),
     getContactWithTags: mockAsyncMethod<AccountManagerPort["getContactWithTags"]>(sampleContactWithTags()),
-    getContactAvatar: mockAsyncMethod<AccountManagerPort["getContactAvatar"]>(sampleContactAvatar()),
+    getContactAvatar: jest.fn(
+      (_accountId: string, _jid: string, quality: ContactAvatarQuality) => Promise.resolve(sampleContactAvatar(quality))
+    ) as unknown as jest.MockedFunction<AccountManagerPort["getContactAvatar"]>,
     getConversation: mockAsyncMethod<AccountManagerPort["getConversation"]>(sampleConversation()),
     shutdown: mockAsyncMethod<AccountManagerPort["shutdown"]>(undefined)
   };
