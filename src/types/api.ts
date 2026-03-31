@@ -1,5 +1,6 @@
 import type {
   AccountStatus,
+  ContactCheckResult,
   AccountSummary,
   ContactAvatarResult,
   ContactListResult,
@@ -51,6 +52,8 @@ export interface SyncResponse {
 export interface ContactListResponse extends ContactListResult {}
 
 export interface ContactResponse extends ContactWithTagsResult {}
+
+export interface ContactCheckResponse extends ContactCheckResult {}
 
 export interface ContactAvatarResponse extends ContactAvatarResult {}
 

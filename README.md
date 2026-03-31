@@ -232,7 +232,8 @@ Log file:
 6. `GET /accounts/<accountId>/contacts`
 7. Optional: `GET /accounts/<accountId>/contacts/<jid>/avatar?quality=low|high`
 8. Optional: `GET /accounts/<accountId>/contacts/<jid>` to read `tags[]` (chat labels with `colorHex`)
-9. Optional: `POST /accounts/<accountId>/contacts/<jid>/messages` with `{ "text": "hola" }`
+9. Optional: `GET /accounts/<accountId>/contacts/<jid>/check` to verify the JID still exists on WhatsApp
+10. Optional: `POST /accounts/<accountId>/contacts/<jid>/messages` with `{ "text": "hola" }`
 
 The example `/web-client/` now:
 
@@ -269,6 +270,7 @@ Tests cover:
 - The server best-effort canonicalizes recoverable LID contacts/chats to PN JIDs (`@s.whatsapp.net`) and accepts mapped LID aliases on contact/conversation reads.
 - The same LID alias resolution is used for on-demand avatar fetches (`GET /accounts/:accountId/contacts/:jid/avatar`).
 - The same alias resolution behavior is used when reading contact tags from `GET /accounts/:accountId/contacts/:jid`.
+- JID existence checks (`GET /accounts/:accountId/contacts/:jid/check`) are live Baileys `onWhatsApp` lookups and require an active connection.
 - LID<->PN mappings are learned from message key `remoteJidAlt`/`participantAlt`, contact `phoneNumber` fields, Baileys internal mapping cache, and (when emitted) `lid-mapping.update`.
 - Contact tags are read-only and event-driven from Baileys label events (`labels.edit` and `labels.association`).
 - Tag responses include `colorHex` (not numeric color IDs) and only include chat-level associations (`label_jid`).

@@ -4,6 +4,7 @@ import {AppError} from "../errors.js";
 import type {
   AccountStatus,
   AccountSummary,
+  ContactCheckResult,
   ContactAvatarQuality,
   ContactAvatarResult,
   ContactListQuery,
@@ -36,6 +37,7 @@ export interface AccountManagerPort {
   listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
   getContact(accountId: string, jid: string): Promise<ContactRecord>;
   getContactWithTags(accountId: string, jid: string): Promise<ContactWithTagsResult>;
+  checkContactOnWhatsApp(accountId: string, jid: string): Promise<ContactCheckResult>;
   getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult>;
   getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult>;
   sendTextMessage(accountId: string, jid: string, input: SendTextMessageInput): Promise<ConversationMessageRecord>;
@@ -137,6 +139,11 @@ export class AccountManager implements AccountManagerPort {
     }
 
     return result;
+  }
+
+  async checkContactOnWhatsApp(accountId: string, jid: string): Promise<ContactCheckResult> {
+    const session = await this.getOrCreateSession(accountId, false);
+    return session.checkContactOnWhatsApp(jid);
   }
 
   async getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult> {

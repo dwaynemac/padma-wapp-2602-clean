@@ -7,6 +7,7 @@ import {AppError} from "../src/errors.js";
 import type {AccountManagerPort} from "../src/services/accountManager.js";
 import type {
   AccountStatus,
+  ContactCheckResult,
   ContactAvatarQuality,
   ContactAvatarResult,
   ContactListResult,
@@ -132,6 +133,13 @@ function sampleContactAvatar(
   };
 }
 
+function sampleContactCheck(exists = true, jid = "123@s.whatsapp.net"): ContactCheckResult {
+  return {
+    exists,
+    jid: exists ? jid : null
+  };
+}
+
 function sampleSentMessage(): ConversationMessageRecord {
   return {
     accountId: "acct1",
@@ -180,6 +188,7 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     listContacts: jest.fn(async () => sampleContactList()),
     getContact: jest.fn(async () => sampleContact()),
     getContactWithTags: jest.fn(async () => sampleContactWithTags()),
+    checkContactOnWhatsApp: jest.fn(async () => sampleContactCheck()),
     getContactAvatar: jest.fn(async () => sampleContactAvatar()),
     getConversation: jest.fn(async () => sampleConversation()),
     sendTextMessage: jest.fn(async () => sampleSentMessage()),
@@ -233,6 +242,14 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
     expect(oneRes.body.tags[0].colorHex).toBe("#25D366");
     expect(oneRes.body.tags[0].color).toBeUndefined();
     expect(manager.getContactWithTags).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net");
+
+    const checkRes = await request(app).get("/accounts/acct1/contacts/123%40s.whatsapp.net/check").set(headers);
+    expect(checkRes.status).toBe(200);
+    expect(checkRes.body).toEqual({
+      exists: true,
+      jid: "123@s.whatsapp.net"
+    });
+    expect(manager.checkContactOnWhatsApp).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net");
 
     const avatarRes = await request(app)
       .get("/accounts/acct1/contacts/123%40s.whatsapp.net/avatar?quality=high")

@@ -665,6 +665,45 @@ Common errors:
 - `404 ACCOUNT_NOT_FOUND`
 - `404 BAD_REQUEST` contact not found
 
+### `GET /accounts/:accountId/contacts/:jid/check`
+
+Verify whether a JID is currently registered on WhatsApp using Baileys `onWhatsApp(jid)`.
+
+Headers:
+
+- `x-api-key` required
+
+Behavior:
+
+- Requires the account to be currently connected (`409 NOT_CONNECTED` otherwise)
+- Calls Baileys `onWhatsApp(jid)` live against WhatsApp
+- Does not require the contact to exist in the local cache
+- Returns the canonical WhatsApp JID when the lookup succeeds
+
+Response:
+
+```json
+{
+  "exists": true,
+  "jid": "123456789@s.whatsapp.net"
+}
+```
+
+If the JID is not registered, the response is:
+
+```json
+{
+  "exists": false,
+  "jid": null
+}
+```
+
+Common errors:
+
+- `400 INVALID_ACCOUNT_ID`
+- `404 ACCOUNT_NOT_FOUND`
+- `409 NOT_CONNECTED`
+
 ### `GET /accounts/:accountId/contacts/:jid/avatar`
 
 Fetch a contact or group avatar URL on demand from WhatsApp via Baileys.

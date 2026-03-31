@@ -13,7 +13,7 @@ import {LabelStore} from "../src/services/labelStore.js";
 import {MessageStore} from "../src/services/messageStore.js";
 import {SqliteRepository} from "../src/services/sqliteRepository.js";
 
-describe("BaileysSession sendTextMessage", () => {
+describe("BaileysSession", () => {
   let tempDir: string;
   let config: AppConfig;
   let authFileRepository: AuthFileRepository;
@@ -80,6 +80,20 @@ describe("BaileysSession sendTextMessage", () => {
     await fs.rm(tempDir, {recursive: true, force: true});
   });
 
+  it("checks whether a jid exists on WhatsApp via onWhatsApp", async () => {
+    const onWhatsApp = jest.fn(async (jid: string) => [{exists: true, jid}]);
+
+    setConnectedSocket(session, {onWhatsApp});
+
+    const result = await session.checkContactOnWhatsApp("15551234567@s.whatsapp.net");
+
+    expect(onWhatsApp).toHaveBeenCalledWith("15551234567@s.whatsapp.net");
+    expect(result).toEqual({
+      exists: true,
+      jid: "15551234567@s.whatsapp.net"
+    });
+  });
+
   it("sends to an explicit PN JID and returns a normalized sent message", async () => {
     await contactStore.upsertRawContacts(
       [{id: "15551234567@s.whatsapp.net", name: "Alice", phoneNumber: "15551234567"}],
@@ -92,7 +106,7 @@ describe("BaileysSession sendTextMessage", () => {
       message: {conversation: payload.text}
     }));
 
-    setConnectedSocket(session, sendMessage);
+    setConnectedSocket(session, {sendMessage});
 
     const message = await session.sendTextMessage("15551234567@s.whatsapp.net", {text: "hola"});
 
@@ -120,7 +134,7 @@ describe("BaileysSession sendTextMessage", () => {
       message: {conversation: payload.text}
     }));
 
-    setConnectedSocket(session, sendMessage);
+    setConnectedSocket(session, {sendMessage});
 
     const message = await session.sendTextMessage("lid-contact@lid", {text: "hola desde lid"});
 
@@ -149,7 +163,7 @@ describe("BaileysSession sendTextMessage", () => {
   });
 });
 
-function setConnectedSocket(session: BaileysSession, sendMessage: any): void {
+function setConnectedSocket(session: BaileysSession, socketOverrides: Record<string, unknown>): void {
   const currentStatus = session.getStatus();
   (session as any).status = {
     ...currentStatus,
@@ -157,7 +171,7 @@ function setConnectedSocket(session: BaileysSession, sendMessage: any): void {
     isConnected: true
   };
   (session as any).socket = {
-    sendMessage,
+    ...socketOverrides,
     signalRepository: {
       lidMapping: {
         getPNForLID: jest.fn(async () => null)

@@ -3,6 +3,7 @@ import type {Logger} from "pino";
 import {AppError} from "../errors.js";
 import type {AccountManagerPort} from "../services/accountManager.js";
 import type {
+  ContactCheckResponse,
   ContactAvatarResponse,
   ContactListResponse,
   ContactResponse,
@@ -46,6 +47,18 @@ export function createContactsRouter({accountManager, logger}: ContactsRouterDep
       const jid = decodeURIComponent(req.params.jid);
       routeLogger.debug({accountId, jid}, "Contact fetch request");
       const payload: ContactResponse = await accountManager.getContactWithTags(accountId, jid);
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:accountId/contacts/:jid/check", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const jid = decodeURIComponent(req.params.jid);
+      routeLogger.debug({accountId, jid}, "Contact existence check request");
+      const payload: ContactCheckResponse = await accountManager.checkContactOnWhatsApp(accountId, jid);
       res.json(payload);
     } catch (error) {
       next(error);

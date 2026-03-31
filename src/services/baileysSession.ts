@@ -13,6 +13,7 @@ import type {AppConfig} from "../config.js";
 import {AppError} from "../errors.js";
 import type {
   AccountStatus,
+  ContactCheckResult,
   ContactAvatarQuality,
   ContactAvatarResult,
   ContactListQuery,
@@ -303,6 +304,34 @@ export class BaileysSession {
     const tagLookupJids = collectTagLookupJids(contact.jid, this.options.jidMappingStore);
     const tags = this.options.labelStore.listTagsForChatJids(tagLookupJids);
     return {item: contact, tags};
+  }
+
+  async checkContactOnWhatsApp(jid: string): Promise<ContactCheckResult> {
+    await this.initialize();
+
+    if (!this.status.isConnected) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const socket = this.socket;
+    if (!socket?.onWhatsApp) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const response = await socket.onWhatsApp(jid);
+    const result = Array.isArray(response) ? response[0] : null;
+    const exists = result?.exists === true;
+    const canonicalJid = typeof result?.jid === "string" && result.jid.length > 0 ? result.jid : exists ? jid : null;
+
+    this.options.logger.debug(
+      {accountId: this.options.accountId, jid, exists, canonicalJid},
+      "Checked whether JID exists on WhatsApp"
+    );
+
+    return {
+      exists,
+      jid: canonicalJid
+    };
   }
 
   async getContactAvatar(jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult | null> {

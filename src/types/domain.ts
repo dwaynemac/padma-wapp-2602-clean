@@ -37,6 +37,11 @@ export interface ContactWithTagsResult {
   tags: ContactTag[];
 }
 
+export interface ContactCheckResult {
+  exists: boolean;
+  jid: string | null;
+}
+
 export interface SyncRunStatus {
   syncRunId: string | null;
   status: SyncState;
