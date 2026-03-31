@@ -101,6 +101,8 @@ export interface ConversationListQuery {
   limit: number;
 }
 
+export type ConversationMessageSource = "history_sync" | "messages_upsert" | "api_send";
+
 export interface ConversationMessageRecord {
   accountId: string;
   chatJid: string;
@@ -110,7 +112,7 @@ export interface ConversationMessageRecord {
   timestamp: string;
   text: string | null;
   messageType: string;
-  source: "history_sync" | "messages_upsert";
+  source: ConversationMessageSource;
 }
 
 export interface ConversationResult {
@@ -121,4 +123,8 @@ export interface ConversationResult {
     total: number;
     hasMore: boolean;
   };
+}
+
+export interface SendTextMessageInput {
+  text: string;
 }

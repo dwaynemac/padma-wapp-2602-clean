@@ -8,7 +8,8 @@
     selectedContactJid: null,
     loadingConversationJid: null,
     avatarCache: new Map(),
-    avatarRequestSeq: 0
+    avatarRequestSeq: 0,
+    sendingMessage: false
   };
 
   const ui = {
@@ -39,6 +40,10 @@
     contactAvatarStatus: document.getElementById("contactAvatarStatus"),
     avatarQualitySelect: document.getElementById("avatarQualitySelect"),
     refreshAvatarBtn: document.getElementById("refreshAvatarBtn"),
+    sendMessageTarget: document.getElementById("sendMessageTarget"),
+    sendMessageText: document.getElementById("sendMessageText"),
+    sendMessageStatus: document.getElementById("sendMessageStatus"),
+    sendMessageBtn: document.getElementById("sendMessageBtn"),
     conversationEmpty: document.getElementById("conversationEmpty"),
     conversationList: document.getElementById("conversationList"),
     debugLog: document.getElementById("debugLog"),
@@ -57,6 +62,7 @@
   renderStatus(null);
   renderAvatarPanel(null);
   renderConversationPlaceholder("No conversation selected.", "Click a contact to load recent messages.");
+  updateSendComposer();
   log("Client ready.");
   if (ui.apiKey.value.trim() === "changeme") {
     log("Reminder: update the API Key field if your server .env API_KEY is not 'changeme'.");
@@ -73,6 +79,18 @@
     ui.nextPageBtn.addEventListener("click", () => loadContacts({reset: false}));
     ui.refreshAvatarBtn.addEventListener("click", () => {
       void refreshSelectedAvatar({force: true});
+    });
+    ui.sendMessageBtn.addEventListener("click", () => {
+      void sendSelectedMessage();
+    });
+    ui.sendMessageText.addEventListener("input", () => {
+      updateSendComposer();
+    });
+    ui.sendMessageText.addEventListener("keydown", (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        void sendSelectedMessage();
+      }
     });
     ui.avatarQualitySelect.addEventListener("change", () => {
       persistSettings();
@@ -239,6 +257,8 @@
 
     state.selectedContactJid = item.jid;
     state.contactsByJid.set(item.jid, item);
+    ui.sendMessageText.value = "";
+    updateSendComposer();
     highlightSelectedContactRow();
     renderAvatarPanel(item, {
       status: `Loading ${selectedAvatarQuality()} quality avatar...`,
@@ -292,6 +312,63 @@
     }
 
     await loadAvatar(contact, {force: Boolean(options && options.force)});
+  }
+
+  async function sendSelectedMessage() {
+    const contact = getSelectedContact();
+    const text = ui.sendMessageText.value.trim();
+
+    if (!contact || !contact.jid || !text || state.sendingMessage) {
+      updateSendComposer();
+      return;
+    }
+
+    state.sendingMessage = true;
+    updateSendComposer(`Sending to ${contact.jid}...`);
+
+    try {
+      const response = await request(
+        "POST",
+        `/accounts/${encodeURIComponent(getAccountId())}/contacts/${encodeURIComponent(contact.jid)}/messages`,
+        {text}
+      );
+
+      const sentMessage = response && response.message ? response.message : null;
+      const chatJid = sentMessage && typeof sentMessage.chatJid === "string" ? sentMessage.chatJid : contact.jid;
+      const timestamp =
+        sentMessage && typeof sentMessage.timestamp === "string" && sentMessage.timestamp.trim()
+          ? sentMessage.timestamp
+          : new Date().toISOString();
+
+      const nextContact = {
+        ...contact,
+        jid: chatJid,
+        lastActivityAt: timestamp,
+        lastMessagePreview: sentMessage && typeof sentMessage.text === "string" ? sentMessage.text : text,
+        lastMessageType:
+          sentMessage && typeof sentMessage.messageType === "string" ? sentMessage.messageType : "conversation",
+        lastMessageFromMe: true
+      };
+
+      state.contactsByJid.set(chatJid, nextContact);
+      if (contact.jid !== chatJid) {
+        state.contactsByJid.set(contact.jid, nextContact);
+      }
+      state.selectedContactJid = chatJid;
+      ui.sendMessageText.value = "";
+      highlightSelectedContactRow();
+      updateSendComposer("Message accepted. Refreshing conversation...");
+      renderConversationPlaceholder(`Conversation: ${contactLabel(nextContact)}`, "Refreshing conversation after send...");
+      await loadConversation(nextContact);
+      log(`Sent text message to ${contactLabel(nextContact)} (${chatJid})`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`Send message failed: ${message}`, true);
+      updateSendComposer(`Send failed: ${message}`);
+    } finally {
+      state.sendingMessage = false;
+      updateSendComposer();
+    }
   }
 
   async function loadAvatar(contact, options) {
@@ -515,6 +592,24 @@
     ui.conversationEmpty.textContent = message || "No conversation selected.";
   }
 
+  function updateSendComposer(statusMessage) {
+    const contact = getSelectedContact();
+    const hasContact = Boolean(contact && contact.jid);
+    const hasText = Boolean(ui.sendMessageText.value.trim());
+
+    ui.sendMessageTarget.textContent = hasContact
+      ? `Selected target: ${contact.jid}`
+      : "Select a contact to enable sending.";
+    ui.sendMessageText.disabled = !hasContact || state.sendingMessage;
+    ui.sendMessageBtn.disabled = !hasContact || state.sendingMessage || !hasText;
+    ui.sendMessageStatus.textContent = statusMessage
+      || (state.sendingMessage
+        ? "Sending message..."
+        : hasContact
+          ? "Use Ctrl+Enter or Cmd+Enter to send quickly."
+          : "MVP supports outbound text only.");
+  }
+
   function highlightSelectedContactRow() {
     const rows = ui.contactsTableBody.querySelectorAll("tr.contact-row");
     rows.forEach((row) => {
@@ -585,7 +680,7 @@
     }
   }
 
-  async function request(method, path) {
+  async function request(method, path, body) {
     persistSettings();
     const baseUrl = ui.apiBaseUrl.value.trim().replace(/\/+$/, "");
     if (!baseUrl) {
@@ -605,7 +700,8 @@
       headers: {
         "x-api-key": apiKey,
         "content-type": "application/json"
-      }
+      },
+      body: typeof body === "undefined" ? undefined : JSON.stringify(body)
     });
 
     const text = await response.text();

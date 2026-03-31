@@ -4,6 +4,7 @@ import type {
   ContactAvatarResult,
   ContactListResult,
   ContactWithTagsResult,
+  ConversationMessageRecord,
   ConversationResult,
   SyncRunStatus
 } from "./domain.js";
@@ -54,3 +55,11 @@ export interface ContactResponse extends ContactWithTagsResult {}
 export interface ContactAvatarResponse extends ContactAvatarResult {}
 
 export interface ConversationResponse extends ConversationResult {}
+
+export interface SendTextMessageRequest {
+  text: string;
+}
+
+export interface SendMessageResponse {
+  message: ConversationMessageRecord;
+}

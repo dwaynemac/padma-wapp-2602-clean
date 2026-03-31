@@ -10,11 +10,8 @@ Scope of this API:
 - Read normalized cached contacts
 - Read WhatsApp Business chat tags for contacts (read-only)
 - Read cached conversation messages (read-only)
+- Send outbound text messages to a known contact JID
 - Fetch on-demand avatar URLs (JSON URL, not image bytes)
-
-Out of scope:
-
-- Sending WhatsApp messages
 
 Persistence note:
 
@@ -113,7 +110,8 @@ curl -sS "$BASE_URL/accounts/$ACCOUNT_ID/contacts?limit=50" \
 
 ### Request bodies
 
-Current endpoints do not require JSON request bodies. Requests are path/query/header driven.
+- Most endpoints are path/query/header driven.
+- `POST /accounts/:accountId/contacts/:jid/messages` requires a JSON body.
 
 ### Timestamps
 
@@ -764,6 +762,64 @@ Common errors:
 - `400 INVALID_ACCOUNT_ID`
 - `400 BAD_REQUEST` invalid `limit`
 - `404 ACCOUNT_NOT_FOUND`
+
+### `POST /accounts/:accountId/contacts/:jid/messages`
+
+Send a text message to a known chat/contact JID.
+
+Headers:
+
+- `x-api-key` required
+
+Behavior:
+
+- Requires the account to be currently connected (`409 NOT_CONNECTED` otherwise)
+- Accepts canonical PN JID or mapped LID alias in the path
+- Canonicalizes recoverable aliases before sending
+- Supports text messages only in this MVP
+- If the message is accepted, the response body contains the normalized cached message record
+
+Request body:
+
+```json
+{
+  "text": "hola"
+}
+```
+
+Response (`201 Created`):
+
+```json
+{
+  "message": {
+    "accountId": "crm_account_1",
+    "chatJid": "123456789@s.whatsapp.net",
+    "messageId": "BAE5123456789",
+    "senderJid": null,
+    "fromMe": true,
+    "timestamp": "2026-03-31T12:00:00.000Z",
+    "text": "hola",
+    "messageType": "conversation",
+    "source": "api_send"
+  }
+}
+```
+
+`curl` example:
+
+```bash
+curl -sS -X POST "$BASE_URL/accounts/$ACCOUNT_ID/contacts/123456789%40s.whatsapp.net/messages" \
+  -H "x-api-key: $API_KEY" \
+  -H "content-type: application/json" \
+  -d '{"text":"hola"}'
+```
+
+Common errors:
+
+- `400 INVALID_ACCOUNT_ID`
+- `400 BAD_REQUEST` invalid JSON body or empty `text`
+- `404 ACCOUNT_NOT_FOUND`
+- `409 NOT_CONNECTED`
 
 ## Integration Checklist (Production CRM)
 

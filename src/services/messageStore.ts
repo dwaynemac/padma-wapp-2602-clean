@@ -1,6 +1,7 @@
 import {getContentType, normalizeMessageContent} from "baileys";
 import type {Logger} from "pino";
 import type {
+  ConversationMessageSource,
   ConversationListQuery,
   ConversationMessageRecord,
   ConversationResult
@@ -26,6 +27,7 @@ export interface MessageUpsertResult {
   updated: number;
   totalMessages: number;
   latestActivities: MessageActivityPatch[];
+  normalizedMessages: ConversationMessageRecord[];
 }
 
 export interface MessageUpsertOptions {
@@ -122,7 +124,7 @@ export class MessageStore {
 
   async upsertRawMessages(
     rawMessages: unknown[],
-    source: ConversationMessageRecord["source"],
+    source: ConversationMessageSource,
     options: MessageUpsertOptions = {}
   ): Promise<MessageUpsertResult> {
     if (!this.loaded) {
@@ -134,6 +136,7 @@ export class MessageStore {
     let mergedAliases = false;
     const latestByChat = new Map<string, MessageActivityPatch>();
     const lookupCache = new Map<string, string | null>();
+    const normalizedMessages: ConversationMessageRecord[] = [];
 
     for (const rawMessage of rawMessages) {
       const parsed = normalizeConversationMessage(this.options.accountId, rawMessage, source);
@@ -172,6 +175,8 @@ export class MessageStore {
         list.splice(0, list.length - MAX_MESSAGES_PER_CHAT);
       }
       this.messagesByChat.set(parsed.chatJid, list);
+      const normalizedMessage = list.find((item) => item.messageId === parsed.messageId) || parsed;
+      normalizedMessages.push({...normalizedMessage});
 
       const prev = latestByChat.get(parsed.chatJid);
       if (!prev) {
@@ -213,7 +218,8 @@ export class MessageStore {
       added,
       updated,
       totalMessages: this.totalMessageCount(),
-      latestActivities: [...latestByChat.values()]
+      latestActivities: [...latestByChat.values()],
+      normalizedMessages
     };
   }
 
@@ -403,7 +409,7 @@ function compareMessagesAsc(a: ConversationMessageRecord, b: ConversationMessage
 function normalizeConversationMessage(
   accountId: string,
   rawMessage: unknown,
-  source: ConversationMessageRecord["source"]
+  source: ConversationMessageSource
 ): ConversationMessageRecord | null {
   if (!rawMessage || typeof rawMessage !== "object") {
     return null;

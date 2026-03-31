@@ -19,8 +19,11 @@ import type {
   ContactListResult,
   ContactRecord,
   ContactWithTagsResult,
+  ConversationMessageRecord,
+  ConversationMessageSource,
   ConversationListQuery,
   ConversationResult,
+  SendTextMessageInput,
   SyncRunStatus
 } from "../types/domain.js";
 import {nowIso, sleep} from "../utils/time.js";
@@ -354,6 +357,37 @@ export class BaileysSession {
 
   listConversation(jid: string, query: ConversationListQuery): ConversationResult {
     return this.options.messageStore.listConversation(jid, query);
+  }
+
+  async sendTextMessage(jid: string, input: SendTextMessageInput): Promise<ConversationMessageRecord> {
+    await this.initialize();
+
+    const text = normalizeOutboundText(input?.text);
+    if (!this.status.isConnected) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const socket = this.socket;
+    if (!socket?.sendMessage) {
+      throw new AppError(409, "NOT_CONNECTED", "Account is not connected");
+    }
+
+    const chatJid = this.resolveMessageTargetJid(jid);
+    const sentMessage = await socket.sendMessage(chatJid, {text});
+    const rawMessage = normalizeSentRawMessage(sentMessage, chatJid, text);
+    const result = await this.upsertMessages("api_send", "messages.api_send", [rawMessage]);
+    const normalizedMessage = result.normalizedMessages.find((item) => item.messageId === rawMessage.key.id);
+
+    if (!normalizedMessage) {
+      throw new AppError(500, "INTERNAL_ERROR", "Sent message could not be normalized");
+    }
+
+    this.options.logger.info(
+      {accountId: this.options.accountId, jid, chatJid: normalizedMessage.chatJid, messageId: normalizedMessage.messageId},
+      "Accepted outbound text message"
+    );
+
+    return normalizedMessage;
   }
 
   async dispose(): Promise<void> {
@@ -716,34 +750,23 @@ export class BaileysSession {
     await this.handleMessagesEvent("messages_upsert", `messages.upsert:${String(event?.type || "unknown")}`, messages);
   }
 
-  private async handleMessagesEvent(
-    source: "history_sync" | "messages_upsert",
+  private async handleMessagesEvent(source: "history_sync" | "messages_upsert", eventName: string, messages: any[]): Promise<void> {
+    await this.upsertMessages(source, eventName, messages);
+  }
+
+  private async upsertMessages(
+    source: ConversationMessageSource,
     eventName: string,
     messages: any[]
-  ): Promise<void> {
+  ): Promise<{
+    added: number;
+    updated: number;
+    totalMessages: number;
+    latestActivities: unknown[];
+    normalizedMessages: ConversationMessageRecord[];
+  }> {
     const result = await this.options.messageStore.upsertRawMessages(messages, source, {
-      lookupPnForLid: async (lid) => {
-        const socket = this.socket;
-        const map = socket?.signalRepository?.lidMapping;
-        if (!map || typeof map.getPNForLID !== "function") {
-          return null;
-        }
-
-        try {
-          const pn = await map.getPNForLID(lid);
-          if (typeof pn === "string" && pn.trim()) {
-            this.options.jidMappingStore.rememberPair(lid, pn, "signal_repository");
-            this.options.logger.debug({accountId: this.options.accountId, lid}, "Resolved PN from Baileys LID cache");
-            return pn;
-          }
-
-          this.options.logger.debug({accountId: this.options.accountId, lid}, "Baileys LID cache miss");
-          return null;
-        } catch (error) {
-          this.options.logger.debug({err: error, accountId: this.options.accountId, lid}, "Baileys LID cache lookup failed");
-          return null;
-        }
-      }
+      lookupPnForLid: (lid) => this.lookupPnForLid(lid)
     });
     if (result.latestActivities.length > 0) {
       const contactActivityResult = this.options.contactStore.applyMessageActivities(result.latestActivities);
@@ -753,6 +776,7 @@ export class BaileysSession {
     }
 
     this.logMessageEvent(eventName, messages.length, result);
+    return result;
   }
 
   private logMessageEvent(
@@ -826,6 +850,43 @@ export class BaileysSession {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+  }
+
+  private resolveMessageTargetJid(jid: string): string {
+    const trimmed = typeof jid === "string" ? jid.trim() : "";
+    if (!trimmed) {
+      throw new AppError(400, "BAD_REQUEST", "Contact JID is required");
+    }
+
+    const contact = this.options.contactStore.get(trimmed);
+    if (contact) {
+      return contact.jid;
+    }
+
+    return this.options.jidMappingStore.canonicalizeAnyJid(trimmed);
+  }
+
+  private async lookupPnForLid(lid: string): Promise<string | null> {
+    const socket = this.socket;
+    const map = socket?.signalRepository?.lidMapping;
+    if (!map || typeof map.getPNForLID !== "function") {
+      return null;
+    }
+
+    try {
+      const pn = await map.getPNForLID(lid);
+      if (typeof pn === "string" && pn.trim()) {
+        this.options.jidMappingStore.rememberPair(lid, pn, "signal_repository");
+        this.options.logger.debug({accountId: this.options.accountId, lid}, "Resolved PN from Baileys LID cache");
+        return pn;
+      }
+
+      this.options.logger.debug({accountId: this.options.accountId, lid}, "Baileys LID cache miss");
+      return null;
+    } catch (error) {
+      this.options.logger.debug({err: error, accountId: this.options.accountId, lid}, "Baileys LID cache lookup failed");
+      return null;
     }
   }
 
@@ -948,6 +1009,38 @@ function isUnavailableProfilePictureError(error: unknown): boolean {
     "forbidden",
     "not authorized"
   ].some((snippet) => normalized.includes(snippet));
+}
+
+function normalizeOutboundText(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new AppError(400, "BAD_REQUEST", "Field 'text' must be a non-empty string");
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new AppError(400, "BAD_REQUEST", "Field 'text' must be a non-empty string");
+  }
+
+  return trimmed;
+}
+
+function normalizeSentRawMessage(rawMessage: any, chatJid: string, text: string): any {
+  const raw = rawMessage && typeof rawMessage === "object" ? rawMessage : {};
+  const key = raw.key && typeof raw.key === "object" ? raw.key : {};
+  const messageId = typeof key.id === "string" && key.id.trim() ? key.id.trim() : crypto.randomUUID();
+  const message = raw.message && typeof raw.message === "object" ? raw.message : {conversation: text};
+
+  return {
+    ...raw,
+    key: {
+      ...key,
+      id: messageId,
+      remoteJid: chatJid,
+      fromMe: true
+    },
+    messageTimestamp: raw.messageTimestamp ?? Math.floor(Date.now() / 1000),
+    message
+  };
 }
 
 async function getSocketVersion(logger: Logger): Promise<WaVersionInfo> {

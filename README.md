@@ -11,11 +11,8 @@ Express + TypeScript API server for loading WhatsApp contacts from multiple What
 - Read-only WhatsApp Business contact tags (chat labels)
 - On-demand contact/group avatar URL lookup
 - Read-only cached conversation previews for selected contacts
+- Outbound text message sending for a selected contact JID
 - Verbose development logging for debugging
-
-Out of scope:
-
-- Sending WhatsApp messages
 - WebSocket/SSE APIs
 
 ## Tech Stack
@@ -235,12 +232,14 @@ Log file:
 6. `GET /accounts/<accountId>/contacts`
 7. Optional: `GET /accounts/<accountId>/contacts/<jid>/avatar?quality=low|high`
 8. Optional: `GET /accounts/<accountId>/contacts/<jid>` to read `tags[]` (chat labels with `colorHex`)
+9. Optional: `POST /accounts/<accountId>/contacts/<jid>/messages` with `{ "text": "hola" }`
 
 The example `/web-client/` now:
 
 - shows contacts ordered by latest activity
 - lets you click a contact to view the latest cached conversation (read-only)
 - loads the selected contact avatar on demand and lets you switch low/high quality plus refresh (`/contacts/:jid/avatar`)
+- lets you send a text message to the selected contact (`/contacts/:jid/messages`)
 
 ## Testing
 

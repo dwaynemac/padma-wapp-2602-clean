@@ -10,8 +10,10 @@ import type {
   ContactListResult,
   ContactRecord,
   ContactWithTagsResult,
+  ConversationMessageRecord,
   ConversationListQuery,
-  ConversationResult
+  ConversationResult,
+  SendTextMessageInput
 } from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {ContactStore} from "./contactStore.js";
@@ -36,6 +38,7 @@ export interface AccountManagerPort {
   getContactWithTags(accountId: string, jid: string): Promise<ContactWithTagsResult>;
   getContactAvatar(accountId: string, jid: string, quality: ContactAvatarQuality): Promise<ContactAvatarResult>;
   getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult>;
+  sendTextMessage(accountId: string, jid: string, input: SendTextMessageInput): Promise<ConversationMessageRecord>;
   shutdown(): Promise<void>;
 }
 
@@ -149,6 +152,11 @@ export class AccountManager implements AccountManagerPort {
   async getConversation(accountId: string, jid: string, query: ConversationListQuery): Promise<ConversationResult> {
     const session = await this.getOrCreateSession(accountId, false);
     return session.listConversation(jid, query);
+  }
+
+  async sendTextMessage(accountId: string, jid: string, input: SendTextMessageInput): Promise<ConversationMessageRecord> {
+    const session = await this.getOrCreateSession(accountId, false);
+    return session.sendTextMessage(jid, input);
   }
 
   async shutdown(): Promise<void> {

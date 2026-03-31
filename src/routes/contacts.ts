@@ -2,7 +2,14 @@ import {Router} from "express";
 import type {Logger} from "pino";
 import {AppError} from "../errors.js";
 import type {AccountManagerPort} from "../services/accountManager.js";
-import type {ContactAvatarResponse, ContactListResponse, ContactResponse, ConversationResponse} from "../types/api.js";
+import type {
+  ContactAvatarResponse,
+  ContactListResponse,
+  ContactResponse,
+  ConversationResponse,
+  SendMessageResponse,
+  SendTextMessageRequest
+} from "../types/api.js";
 import type {ContactAvatarQuality} from "../types/domain.js";
 import {assertValidAccountId} from "../utils/accountId.js";
 import {parseLimit} from "../utils/pagination.js";
@@ -71,6 +78,21 @@ export function createContactsRouter({accountManager, logger}: ContactsRouterDep
     }
   });
 
+  router.post("/:accountId/contacts/:jid/messages", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      const jid = decodeURIComponent(req.params.jid);
+      const body = parseSendTextMessageBody(req.body);
+      routeLogger.info({accountId, jid}, "Send text message request");
+      const payload: SendMessageResponse = {
+        message: await accountManager.sendTextMessage(accountId, jid, body)
+      };
+      res.status(201).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   return router;
 }
 
@@ -105,4 +127,17 @@ function parseAvatarQuality(value: unknown): ContactAvatarQuality {
   }
 
   throw new AppError(400, "BAD_REQUEST", "Query param 'quality' must be 'low' or 'high'");
+}
+
+function parseSendTextMessageBody(value: unknown): SendTextMessageRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AppError(400, "BAD_REQUEST", "Request body must be a JSON object");
+  }
+
+  const text = typeof (value as {text?: unknown}).text === "string" ? (value as {text: string}).text.trim() : "";
+  if (!text) {
+    throw new AppError(400, "BAD_REQUEST", "Field 'text' must be a non-empty string");
+  }
+
+  return {text};
 }

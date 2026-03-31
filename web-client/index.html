@@ -125,6 +125,24 @@
                 <button id="refreshAvatarBtn" type="button" class="ghost" disabled>Refresh Avatar</button>
               </div>
             </section>
+            <section class="message-composer" aria-label="Send text message">
+              <div class="panel-header composer-header">
+                <div>
+                  <h3>Send Text Message</h3>
+                  <p id="sendMessageTarget" class="panel-subtitle">Select a contact to enable sending.</p>
+                </div>
+              </div>
+              <textarea
+                id="sendMessageText"
+                rows="3"
+                placeholder="Write a text message for the selected contact..."
+                disabled
+              ></textarea>
+              <div class="composer-actions">
+                <p id="sendMessageStatus" class="muted">MVP supports outbound text only.</p>
+                <button id="sendMessageBtn" type="button" disabled>Send Message</button>
+              </div>
+            </section>
             <div id="conversationEmpty" class="muted conversation-empty">
               No conversation selected.
             </div>

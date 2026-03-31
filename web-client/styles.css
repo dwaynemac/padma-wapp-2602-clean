@@ -84,12 +84,14 @@ body {
 
 input,
 select,
+textarea,
 button {
   font: inherit;
 }
 
 input,
-select {
+select,
+textarea {
   width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -428,6 +430,41 @@ tbody tr.contact-row:focus-visible {
   background: rgba(255, 255, 255, 0.55);
 }
 
+.message-composer {
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.8);
+  padding: 12px;
+}
+
+.composer-header {
+  margin-bottom: 10px;
+}
+
+.composer-header h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.message-composer textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.composer-actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.composer-actions p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
 .conversation-list {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -510,6 +547,11 @@ tbody tr.contact-row:focus-visible {
   .avatar-controls {
     grid-column: 1 / -1;
     justify-content: flex-start;
+  }
+
+  .composer-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 

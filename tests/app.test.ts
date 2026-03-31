@@ -1,3 +1,4 @@
+import {jest} from "@jest/globals";
 import pino from "pino";
 import request from "supertest";
 import {createApp} from "../src/app.js";
@@ -10,8 +11,10 @@ import type {
   ContactAvatarResult,
   ContactListResult,
   ContactRecord,
+  ConversationMessageRecord,
   ContactWithTagsResult,
-  ConversationResult
+  ConversationResult,
+  SendTextMessageInput
 } from "../src/types/domain.js";
 import type {SyncTriggerResult} from "../src/services/baileysSession.js";
 import {describeIfSocketTestsEnabled} from "./apiHelpers.js";
@@ -129,6 +132,20 @@ function sampleContactAvatar(
   };
 }
 
+function sampleSentMessage(): ConversationMessageRecord {
+  return {
+    accountId: "acct1",
+    chatJid: "123@s.whatsapp.net",
+    messageId: "m-send-1",
+    senderJid: null,
+    fromMe: true,
+    timestamp: new Date().toISOString(),
+    text: "hola",
+    messageType: "conversation",
+    source: "api_send"
+  };
+}
+
 function testConfig(): AppConfig {
   return {
     nodeEnv: "test",
@@ -152,21 +169,22 @@ function testConfig(): AppConfig {
 function fakeManager(): jest.Mocked<AccountManagerPort> {
   const status = sampleStatus();
   return {
-    initialize: jest.fn().mockResolvedValue(undefined),
-    listAccounts: jest.fn().mockResolvedValue([]),
-    ensureAccount: jest.fn().mockResolvedValue(status),
-    getStatus: jest.fn().mockResolvedValue(status),
-    connect: jest.fn().mockResolvedValue(status),
-    disconnect: jest.fn().mockResolvedValue(status),
-    logout: jest.fn().mockResolvedValue(status),
-    syncContacts: jest.fn().mockResolvedValue(sampleSyncResult()),
-    listContacts: jest.fn().mockResolvedValue(sampleContactList()),
-    getContact: jest.fn().mockResolvedValue(sampleContact()),
-    getContactWithTags: jest.fn().mockResolvedValue(sampleContactWithTags()),
-    getContactAvatar: jest.fn().mockResolvedValue(sampleContactAvatar()),
-    getConversation: jest.fn().mockResolvedValue(sampleConversation()),
-    shutdown: jest.fn().mockResolvedValue(undefined)
-  };
+    initialize: jest.fn(async () => undefined),
+    listAccounts: jest.fn(async () => []),
+    ensureAccount: jest.fn(async () => status),
+    getStatus: jest.fn(async () => status),
+    connect: jest.fn(async () => status),
+    disconnect: jest.fn(async () => status),
+    logout: jest.fn(async () => status),
+    syncContacts: jest.fn(async () => sampleSyncResult()),
+    listContacts: jest.fn(async () => sampleContactList()),
+    getContact: jest.fn(async () => sampleContact()),
+    getContactWithTags: jest.fn(async () => sampleContactWithTags()),
+    getContactAvatar: jest.fn(async () => sampleContactAvatar()),
+    getConversation: jest.fn(async () => sampleConversation()),
+    sendTextMessage: jest.fn(async () => sampleSentMessage()),
+    shutdown: jest.fn(async () => undefined)
+  } as unknown as jest.Mocked<AccountManagerPort>;
 }
 
 describeIfSocketTestsEnabled("API app (Supertest)", () => {
@@ -188,6 +206,7 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
 
   it("supports account and contact endpoints with API key", async () => {
     const manager = fakeManager();
+    manager.getContactAvatar.mockResolvedValue(sampleContactAvatar("high"));
     const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
 
     const headers = {"x-api-key": "secret"};
@@ -282,5 +301,48 @@ describeIfSocketTestsEnabled("API app (Supertest)", () => {
 
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("BAD_REQUEST");
+  });
+
+  it("sends a text message to the selected contact route", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const body: SendTextMessageInput = {text: "hola"};
+    const res = await request(app)
+      .post("/accounts/acct1/contacts/123%40s.whatsapp.net/messages")
+      .set({"x-api-key": "secret"})
+      .send(body);
+
+    expect(res.status).toBe(201);
+    expect(res.body.message.messageId).toBe("m-send-1");
+    expect(manager.sendTextMessage).toHaveBeenCalledWith("acct1", "123@s.whatsapp.net", {text: "hola"});
+  });
+
+  it("validates send message request body", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .post("/accounts/acct1/contacts/123%40s.whatsapp.net/messages")
+      .set({"x-api-key": "secret"})
+      .send({text: "   "});
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("BAD_REQUEST");
+    expect(manager.sendTextMessage).not.toHaveBeenCalled();
+  });
+
+  it("returns not connected from send message endpoint", async () => {
+    const manager = fakeManager();
+    manager.sendTextMessage.mockRejectedValue(new AppError(409, "NOT_CONNECTED", "Account is not connected"));
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .post("/accounts/acct1/contacts/123%40s.whatsapp.net/messages")
+      .set({"x-api-key": "secret"})
+      .send({text: "hola"});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("NOT_CONNECTED");
   });
 });
