@@ -7,7 +7,7 @@ Use context7 MCP to accesss Baileys documentation
 
 # Project Scope
 This API is a tool for a CRM to load contacts from whatsapp accounts. Multiple whatsapp accounts must be supported.
-This APIs focus is GETTING contacts information, sending messages is out of its scope
+This APIs focus is GETTING contacts information. Minimal sending is supported.
 
 # Code style
 All code should be readable and commented for easier human review.
