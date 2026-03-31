@@ -765,7 +765,8 @@ Common errors:
 
 ### `POST /accounts/:accountId/contacts/:jid/messages`
 
-Send a text message to a known chat/contact JID.
+Send a text message to the JID provided in the request path,
+using stored contact data if available.
 
 Headers:
 
