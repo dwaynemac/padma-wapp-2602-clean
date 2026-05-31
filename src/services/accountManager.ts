@@ -33,6 +33,7 @@ export interface AccountManagerPort {
   connect(accountId: string): Promise<AccountStatus>;
   disconnect(accountId: string): Promise<AccountStatus>;
   logout(accountId: string): Promise<AccountStatus>;
+  clearData(accountId: string): Promise<AccountStatus>;
   syncContacts(accountId: string): Promise<SyncTriggerResult>;
   listContacts(accountId: string, query: ContactListQuery): Promise<ContactListResult>;
   getContact(accountId: string, jid: string): Promise<ContactRecord>;
@@ -106,6 +107,13 @@ export class AccountManager implements AccountManagerPort {
     return this.withAccountLock(accountId, async () => {
       const session = await this.getOrCreateSession(accountId, false);
       return session.logout();
+    });
+  }
+
+  async clearData(accountId: string): Promise<AccountStatus> {
+    return this.withAccountLock(accountId, async () => {
+      const session = await this.getOrCreateSession(accountId, false);
+      return session.clearData();
     });
   }
 

@@ -271,6 +271,18 @@ export class LabelStore {
     };
   }
 
+  clear(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    this.labels.clear();
+    this.chatAssociations.clear();
+    this.loaded = true;
+    this.dirty = false;
+  }
+
   dispose(): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

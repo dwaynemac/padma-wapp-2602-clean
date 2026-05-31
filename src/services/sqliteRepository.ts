@@ -341,6 +341,26 @@ export class SqliteRepository {
     return items.length;
   }
 
+  async clearAccountData(accountId: string): Promise<void> {
+    const db = this.requireDb();
+    const executedAt = nowIso();
+
+    db.transaction((targetAccountId: string) => {
+      db.prepare("DELETE FROM label_chat_associations WHERE account_id = ?").run(targetAccountId);
+      db.prepare("DELETE FROM labels WHERE account_id = ?").run(targetAccountId);
+      db.prepare("DELETE FROM messages WHERE account_id = ?").run(targetAccountId);
+      db.prepare("DELETE FROM jid_mappings WHERE account_id = ?").run(targetAccountId);
+      db.prepare("DELETE FROM contacts WHERE account_id = ?").run(targetAccountId);
+      db.prepare(`
+        UPDATE accounts
+        SET contact_count = 0,
+            last_sync_completed_at = NULL,
+            updated_at = ?
+        WHERE account_id = ?
+      `).run(executedAt, targetAccountId);
+    })(accountId);
+  }
+
   async readJidMappings(accountId: string): Promise<Array<{lid: string; pn: string}>> {
     const rows = this.requireDb()
       .prepare(`

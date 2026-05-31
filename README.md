@@ -205,7 +205,7 @@ Within `DATA_DIR/`:
 In `NODE_ENV=development`, the server logs at `debug` level and emits detailed events for:
 
 - HTTP requests/responses (with request ID)
-- Account lifecycle actions (connect/disconnect/logout/sync)
+- Account lifecycle actions (connect/disconnect/logout/clear_data/sync)
 - Baileys connection and contact events
 - Contact cache persistence
 - Sync telemetry (duration, counts, event observations)
@@ -234,6 +234,7 @@ Log file:
 8. Optional: `GET /accounts/<accountId>/contacts/<jid>` to read `tags[]` (chat labels with `colorHex`)
 9. Optional: `GET /accounts/<accountId>/contacts/<jid>/check` to verify the JID still exists on WhatsApp
 10. Optional: `POST /accounts/<accountId>/contacts/<jid>/messages` with `{ "text": "hola" }`
+11. Optional: `POST /accounts/<accountId>/clear_data` to clear cached contacts/messages/labels/mappings while keeping WhatsApp auth
 
 The example `/web-client/` now:
 

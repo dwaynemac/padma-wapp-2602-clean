@@ -257,6 +257,17 @@ export class MessageStore {
     return this.totalMessageCount();
   }
 
+  clear(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    this.messagesByChat.clear();
+    this.loaded = true;
+    this.dirty = false;
+  }
+
   dispose(): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

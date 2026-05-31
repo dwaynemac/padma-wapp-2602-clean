@@ -21,6 +21,7 @@
     refreshStatusBtn: document.getElementById("refreshStatusBtn"),
     syncBtn: document.getElementById("syncBtn"),
     disconnectBtn: document.getElementById("disconnectBtn"),
+    clearDataBtn: document.getElementById("clearDataBtn"),
     logoutBtn: document.getElementById("logoutBtn"),
     statusBadge: document.getElementById("statusBadge"),
     statusList: document.getElementById("statusList"),
@@ -74,6 +75,7 @@
     ui.refreshStatusBtn.addEventListener("click", () => refreshStatus());
     ui.syncBtn.addEventListener("click", () => triggerSync());
     ui.disconnectBtn.addEventListener("click", () => runAccountAction("POST", "/accounts/{id}/disconnect", "Disconnect"));
+    ui.clearDataBtn.addEventListener("click", () => clearAccountData());
     ui.logoutBtn.addEventListener("click", () => runAccountAction("POST", "/accounts/{id}/logout", "Logout"));
     ui.loadContactsBtn.addEventListener("click", () => loadContacts({reset: true}));
     ui.nextPageBtn.addEventListener("click", () => loadContacts({reset: false}));
@@ -158,6 +160,21 @@
     }
   }
 
+  async function clearAccountData() {
+    try {
+      const response = await request("POST", `/accounts/${encodeURIComponent(getAccountId())}/clear_data`);
+      if (response.account) {
+        state.status = response.account;
+        renderStatus(response.account);
+      }
+      clearCachedUiData();
+      log("Clear cached data: success");
+      refreshPollingMode();
+    } catch (error) {
+      log(`Clear cached data failed: ${error.message}`, true);
+    }
+  }
+
   async function loadContacts(options) {
     const reset = Boolean(options && options.reset);
     try {
@@ -190,6 +207,22 @@
     } catch (error) {
       log(`Load contacts failed: ${error.message}`, true);
     }
+  }
+
+  function clearCachedUiData() {
+    state.contactsCursor = null;
+    state.lastContactsResponse = null;
+    state.contactsByJid = new Map();
+    state.selectedContactJid = null;
+    state.loadingConversationJid = null;
+    state.avatarCache = new Map();
+    ui.contactsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No contacts loaded.</td></tr>';
+    ui.contactsTableBody.dataset.hasRows = "";
+    ui.paginationInfo.textContent = "";
+    ui.nextPageBtn.disabled = true;
+    renderAvatarPanel(null);
+    renderConversationPlaceholder("No conversation selected.", "Click a contact to load recent messages.");
+    updateSendComposer();
   }
 
   function renderContacts(response, options) {

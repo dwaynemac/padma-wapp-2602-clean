@@ -265,6 +265,17 @@ export class ContactStore {
     return this.contacts.size;
   }
 
+  clear(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    this.contacts.clear();
+    this.loaded = true;
+    this.dirty = false;
+  }
+
   dispose(): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

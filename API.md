@@ -4,7 +4,7 @@ This document is for CRM developers integrating with the WhatsApp Contacts API s
 
 Scope of this API:
 
-- Manage multiple WhatsApp accounts (connect/disconnect/logout)
+- Manage multiple WhatsApp accounts (connect/disconnect/logout/clear_data)
 - Pair accounts via QR (REST polling flow)
 - Trigger/stabilize contact sync
 - Read normalized cached contacts
@@ -473,6 +473,27 @@ Behavior:
 - Deletes/clears the account auth state (`DATA_DIR/accounts/<accountId>/auth/`)
 - Preserves cached contacts/messages and account metadata
 - Next `POST /connect` requires QR pairing again
+
+Common errors:
+
+- `400 INVALID_ACCOUNT_ID`
+- `404 ACCOUNT_NOT_FOUND`
+
+### `POST /accounts/:accountId/clear_data`
+
+Clear cached CRM/server data for the account without deleting WhatsApp auth state.
+
+Headers:
+
+- `x-api-key` required
+
+Behavior:
+
+- Deletes cached contacts, messages, labels, chat-label associations, and JID mappings from `DATA_DIR/app.sqlite`
+- Resets `contactCount` and sync metadata for the account
+- Preserves the account auth state (`DATA_DIR/accounts/<accountId>/auth/`)
+- Does not disconnect an open WhatsApp socket
+- Future `POST /sync` can repopulate cached data from the current authenticated session
 
 Common errors:
 

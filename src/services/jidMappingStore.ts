@@ -155,6 +155,18 @@ export class JidMappingStore {
     return this.lidToPn.size;
   }
 
+  clear(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    this.lidToPn.clear();
+    this.pnToLids.clear();
+    this.loaded = true;
+    this.dirty = false;
+  }
+
   dispose(): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

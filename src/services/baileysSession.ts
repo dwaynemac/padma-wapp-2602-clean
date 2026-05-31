@@ -81,6 +81,7 @@ export class BaileysSession {
   private initialized = false;
   private disposed = false;
   private persistPromise: Promise<void> = Promise.resolve();
+  private syncGeneration = 0;
   private status: AccountStatus;
 
   constructor(private readonly options: BaileysSessionOptions) {
@@ -97,16 +98,7 @@ export class BaileysSession {
       lastDisconnectedAt: null,
       lastError: null,
       contactCount: 0,
-      sync: {
-        syncRunId: null,
-        status: "idle",
-        startedAt: null,
-        completedAt: null,
-        durationMs: null,
-        contactsWritten: 0,
-        eventsObserved: 0,
-        error: null
-      },
+      sync: emptySyncStatus(),
       updatedAt: now
     };
   }
@@ -256,6 +248,26 @@ export class BaileysSession {
     });
 
     this.options.logger.info({accountId: this.options.accountId}, "Logged out WhatsApp account");
+    return this.getStatus();
+  }
+
+  async clearData(): Promise<AccountStatus> {
+    await this.initialize();
+
+    await this.options.sqliteRepository.clearAccountData(this.options.accountId);
+    this.syncGeneration += 1;
+    this.activeSyncPromise = null;
+    this.options.contactStore.clear();
+    this.options.messageStore.clear();
+    this.options.labelStore.clear();
+    this.options.jidMappingStore.clear();
+
+    await this.patchStatus({
+      contactCount: 0,
+      sync: emptySyncStatus()
+    });
+
+    this.options.logger.info({accountId: this.options.accountId}, "Cleared cached WhatsApp account data");
     return this.getStatus();
   }
 
@@ -434,8 +446,13 @@ export class BaileysSession {
 
   private ensureSyncRun(): Promise<SyncRunStatus> {
     if (!this.activeSyncPromise) {
-      this.activeSyncPromise = this.performSyncRun()
+      const syncGeneration = this.syncGeneration;
+      const syncPromise = this.performSyncRun(syncGeneration)
         .catch(async (error) => {
+          if (!this.isCurrentSyncGeneration(syncGeneration)) {
+            return emptySyncStatus();
+          }
+
           const completedAt = nowIso();
           const startedAt = this.status.sync.startedAt;
           const startMs = startedAt ? Date.parse(startedAt) : Date.now();
@@ -450,19 +467,27 @@ export class BaileysSession {
           throw error;
         })
         .finally(() => {
-          this.activeSyncPromise = null;
+          if (this.activeSyncPromise === syncPromise) {
+            this.activeSyncPromise = null;
+          }
         });
+
+      this.activeSyncPromise = syncPromise;
     }
 
     return this.activeSyncPromise;
   }
 
-  private async performSyncRun(): Promise<SyncRunStatus> {
+  private async performSyncRun(syncGeneration: number): Promise<SyncRunStatus> {
     const syncRunId = crypto.randomUUID();
     const startedAt = nowIso();
     const startMs = Date.now();
     const baselineEvents = this.contactEventsObserved;
     let quietSinceMs = Date.now();
+
+    if (!this.isCurrentSyncGeneration(syncGeneration)) {
+      return emptySyncStatus();
+    }
 
     await this.patchStatus({
       sync: {
@@ -480,12 +505,20 @@ export class BaileysSession {
     this.options.logger.info({accountId: this.options.accountId, syncRunId}, "Starting contact sync run");
 
     while (!this.disposed) {
+      if (!this.isCurrentSyncGeneration(syncGeneration)) {
+        return emptySyncStatus();
+      }
+
       const observed = this.contactEventsObserved;
       if (observed > baselineEvents) {
         quietSinceMs = this.lastContactEventAtMs ?? Date.now();
       }
 
       const contactsWritten = await this.options.contactStore.flush();
+      if (!this.isCurrentSyncGeneration(syncGeneration)) {
+        return emptySyncStatus();
+      }
+
       const quietForMs = Date.now() - quietSinceMs;
       const eventsObserved = this.contactEventsObserved - baselineEvents;
 
@@ -510,7 +543,15 @@ export class BaileysSession {
       await sleep(250);
     }
 
+    if (!this.isCurrentSyncGeneration(syncGeneration)) {
+      return emptySyncStatus();
+    }
+
     const finalContactsWritten = await this.options.contactStore.flush();
+    if (!this.isCurrentSyncGeneration(syncGeneration)) {
+      return emptySyncStatus();
+    }
+
     await this.options.jidMappingStore.flush().catch((error) => {
       this.options.logger.warn({err: error, accountId: this.options.accountId}, "Failed to flush JID mapping store at sync completion");
     });
@@ -530,6 +571,10 @@ export class BaileysSession {
       eventsObserved: this.contactEventsObserved - baselineEvents,
       error: null
     };
+
+    if (!this.isCurrentSyncGeneration(syncGeneration)) {
+      return emptySyncStatus();
+    }
 
     await this.patchStatus({sync, contactCount: this.options.contactStore.count()});
     this.options.logger.info(
@@ -936,6 +981,10 @@ export class BaileysSession {
     await this.persistState();
   }
 
+  private isCurrentSyncGeneration(syncGeneration: number): boolean {
+    return syncGeneration === this.syncGeneration;
+  }
+
   private async persistState(): Promise<void> {
     this.persistPromise = this.persistPromise
       .catch(() => undefined)
@@ -1008,6 +1057,19 @@ function collectTagLookupJids(jid: string, mappingStore: JidMappingStore): strin
   }
 
   return [...set];
+}
+
+function emptySyncStatus(): SyncRunStatus {
+  return {
+    syncRunId: null,
+    status: "idle",
+    startedAt: null,
+    completedAt: null,
+    durationMs: null,
+    contactsWritten: 0,
+    eventsObserved: 0,
+    error: null
+  };
 }
 
 function normalizeAvatarUrl(value: unknown): string | null {

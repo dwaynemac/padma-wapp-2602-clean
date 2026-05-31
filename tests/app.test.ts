@@ -184,6 +184,7 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     connect: jest.fn(async () => status),
     disconnect: jest.fn(async () => status),
     logout: jest.fn(async () => status),
+    clearData: jest.fn(async () => status),
     syncContacts: jest.fn(async () => sampleSyncResult()),
     listContacts: jest.fn(async () => sampleContactList()),
     getContact: jest.fn(async () => sampleContact()),
@@ -195,6 +196,21 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
     shutdown: jest.fn(async () => undefined)
   } as unknown as jest.Mocked<AccountManagerPort>;
 }
+
+describe("account routes", () => {
+  it("clears cached account data through the account route", async () => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+
+    const res = await request(app)
+      .post("/accounts/acct1/clear_data")
+      .set({"x-api-key": "secret"});
+
+    expect(res.status).toBe(200);
+    expect(res.body.account.accountId).toBe("acct1");
+    expect(manager.clearData).toHaveBeenCalledWith("acct1");
+  });
+});
 
 describeIfSocketTestsEnabled("API app (Supertest)", () => {
   it("serves health without API key", async () => {

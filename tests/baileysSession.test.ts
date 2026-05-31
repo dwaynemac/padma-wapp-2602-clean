@@ -161,6 +161,103 @@ describe("BaileysSession", () => {
     });
     expect(contact?.lastActivityAt).toBeTruthy();
   });
+
+  it("clears cached data without deleting auth state", async () => {
+    const authFile = path.join(tempDir, "accounts", "acct1", "auth", "creds.json");
+    await fs.writeFile(authFile, "{}");
+
+    await contactStore.upsertRawContacts(
+      [{id: "15551234567@s.whatsapp.net", name: "Alice", phoneNumber: "15551234567"}],
+      "contacts_upsert"
+    );
+    await contactStore.flush();
+
+    jidMappingStore.rememberPair("alice@lid", "15551234567@s.whatsapp.net", "contact_phone_number");
+    await jidMappingStore.flush();
+
+    await messageStore.upsertRawMessages(
+      [
+        {
+          key: {id: "m1", remoteJid: "15551234567@s.whatsapp.net", fromMe: false},
+          messageTimestamp: 1700000000,
+          message: {conversation: "hello"}
+        }
+      ],
+      "messages_upsert"
+    );
+    await messageStore.flush();
+
+    labelStore.applyLabelEdit({id: "vip", name: "VIP", color: 3});
+    labelStore.applyChatAssociationAdd("15551234567@s.whatsapp.net", "vip");
+    await labelStore.flush();
+
+    const status = await session.clearData();
+
+    expect(status.contactCount).toBe(0);
+    expect(status.sync).toMatchObject({
+      syncRunId: null,
+      status: "idle",
+      contactsWritten: 0,
+      eventsObserved: 0,
+      error: null
+    });
+    expect(await authFileRepository.pathExists(authFile)).toBe(true);
+    expect(session.listContacts({limit: 50}).items).toEqual([]);
+    expect(session.listConversation("15551234567@s.whatsapp.net", {limit: 10}).items).toEqual([]);
+    expect(await sqliteRepository.readContacts("acct1")).toEqual([]);
+    expect(await sqliteRepository.readJidMappings("acct1")).toEqual([]);
+    expect(await sqliteRepository.readMessages("acct1")).toEqual([]);
+    expect(await sqliteRepository.readLabels("acct1")).toEqual({labels: [], chatAssociations: []});
+  });
+
+  it("keeps sync metadata cleared when an in-flight sync finishes after clear data", async () => {
+    config.syncTimeoutMs = 1;
+    config.syncQuietWindowMs = 50;
+
+    setConnectedSocket(session, {
+      resyncAppState: jest.fn(async () => undefined)
+    });
+
+    const syncResult = await session.syncContacts();
+    expect(syncResult.httpStatus).toBe(202);
+
+    await session.clearData();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(session.getStatus().contactCount).toBe(0);
+    expect(session.getStatus().sync).toMatchObject({
+      syncRunId: null,
+      status: "idle",
+      contactsWritten: 0,
+      eventsObserved: 0,
+      error: null
+    });
+  });
+
+  it("keeps live cached data when durable clear data fails", async () => {
+    await contactStore.upsertRawContacts(
+      [{id: "15551234567@s.whatsapp.net", name: "Alice", phoneNumber: "15551234567"}],
+      "contacts_upsert"
+    );
+    await contactStore.flush();
+
+    jest.spyOn(sqliteRepository, "clearAccountData").mockRejectedValueOnce(new Error("database unavailable"));
+
+    await expect(session.clearData()).rejects.toThrow("database unavailable");
+
+    expect(session.listContacts({limit: 50}).items).toEqual([
+      expect.objectContaining({
+        jid: "15551234567@s.whatsapp.net",
+        displayName: "Alice"
+      })
+    ]);
+    expect(await sqliteRepository.readContacts("acct1")).toEqual([
+      expect.objectContaining({
+        jid: "15551234567@s.whatsapp.net",
+        displayName: "Alice"
+      })
+    ]);
+  });
 });
 
 function setConnectedSocket(session: BaileysSession, socketOverrides: Record<string, unknown>): void {

@@ -82,6 +82,18 @@ export function createAccountsRouter({accountManager, logger}: AccountsRouterDep
     }
   });
 
+  router.post("/:accountId/clear_data", async (req, res, next) => {
+    try {
+      const accountId = assertValidAccountId(req.params.accountId);
+      routeLogger.info({accountId}, "Clear account data request");
+      const account = await accountManager.clearData(accountId);
+      const payload: AccountResponse = {account};
+      res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post("/:accountId/sync", async (req, res, next) => {
     try {
       const accountId = assertValidAccountId(req.params.accountId);
