@@ -6,7 +6,7 @@ import pino from "pino";
 import "../src/runtime/polyfills.js";
 import type {AppConfig} from "../src/config.js";
 import {AuthFileRepository} from "../src/services/authFileRepository.js";
-import {BaileysSession} from "../src/services/baileysSession.js";
+import {BaileysSession, socketProfileForAuthState} from "../src/services/baileysSession.js";
 import {ContactStore} from "../src/services/contactStore.js";
 import {JidMappingStore} from "../src/services/jidMappingStore.js";
 import {LabelStore} from "../src/services/labelStore.js";
@@ -257,6 +257,30 @@ describe("BaileysSession", () => {
         displayName: "Alice"
       })
     ]);
+  });
+
+  it("resets exhausted reconnect attempts after logout", async () => {
+    (session as any).reconnectAttempts = 5;
+
+    const status = await session.logout();
+
+    expect(status.connectionState).toBe("logged_out");
+    expect(status.lastError).toBeNull();
+    expect((session as any).reconnectAttempts).toBe(0);
+  });
+
+  it("uses the QR-friendly browser profile before an account is paired", () => {
+    expect(socketProfileForAuthState({creds: {registered: false}} as any)).toEqual({
+      browser: ["Mac OS", "Chrome", "14.4.1"],
+      syncFullHistory: true
+    });
+  });
+
+  it("keeps the QR-friendly browser profile after an account is paired", () => {
+    expect(socketProfileForAuthState({creds: {registered: true, me: {id: "15551234567@s.whatsapp.net"}}} as any)).toEqual({
+      browser: ["Mac OS", "Chrome", "14.4.1"],
+      syncFullHistory: true
+    });
   });
 });
 

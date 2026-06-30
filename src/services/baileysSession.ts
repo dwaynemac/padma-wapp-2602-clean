@@ -42,6 +42,15 @@ type WaVersionInfo = {
   isLatest?: boolean;
 };
 
+type ConnectOptions = {
+  preserveReconnectAttempts?: boolean;
+};
+
+type SocketProfile = {
+  browser: [string, string, string];
+  syncFullHistory: boolean;
+};
+
 let waVersionPromise: Promise<WaVersionInfo> | null = null;
 const APP_STATE_PATCH_NAMES = [
   "critical_block",
@@ -142,7 +151,7 @@ export class BaileysSession {
     };
   }
 
-  async connect(): Promise<AccountStatus> {
+  async connect(options: ConnectOptions = {}): Promise<AccountStatus> {
     await this.initialize();
     if (this.disposed) {
       throw new AppError(500, "INTERNAL_ERROR", "Session is disposed");
@@ -154,6 +163,9 @@ export class BaileysSession {
 
     this.manualDisconnect = false;
     this.clearReconnectTimer();
+    if (!options.preserveReconnectAttempts) {
+      this.reconnectAttempts = 0;
+    }
     await this.patchStatus({
       connectionState: "connecting",
       isConnected: false,
@@ -166,13 +178,12 @@ export class BaileysSession {
       ? this.options.logger.child({component: "baileys-lib", accountId: this.options.accountId})
       : pino({level: "silent"});
 
+    const socketProfile = socketProfileForAuthState(state);
     const sock = makeWASocket({
       auth: state as any,
       version: waVersion.version as [number, number, number],
-      // Use desktop profile + history sync so Baileys performs initial app-state sync and emits
-      // contact/history updates needed to populate the contact cache after pairing.
-      browser: Browsers.macOS("Desktop"),
-      syncFullHistory: true,
+      browser: socketProfile.browser,
+      syncFullHistory: socketProfile.syncFullHistory,
       markOnlineOnConnect: false,
       printQRInTerminal: false,
       logger: baileyLibLogger as any
@@ -188,6 +199,7 @@ export class BaileysSession {
     await this.initialize();
     this.manualDisconnect = true;
     this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
     const socket = this.socket;
     this.socket = null;
 
@@ -215,6 +227,7 @@ export class BaileysSession {
     await this.initialize();
     this.manualDisconnect = true;
     this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
     const socket = this.socket;
     this.socket = null;
 
@@ -914,7 +927,7 @@ export class BaileysSession {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      void this.connect().catch((error) => {
+      void this.connect({preserveReconnectAttempts: true}).catch((error) => {
         this.options.logger.error({err: error, accountId: this.options.accountId}, "Reconnect attempt failed");
       });
     }, delayMs);
@@ -1028,6 +1041,15 @@ export class BaileysSession {
       );
     }
   }
+}
+
+export function socketProfileForAuthState(_authState: {creds?: {registered?: boolean; me?: {id?: string} | null}}): SocketProfile {
+  return {
+    // Baileys defaults to Chrome for QR connections. The optional Desktop profile can request
+    // more history, but current WhatsApp pairing/passkey flows can terminate it with 428.
+    browser: Browsers.macOS("Chrome"),
+    syncFullHistory: true
+  };
 }
 
 function collectTagLookupJids(jid: string, mappingStore: JidMappingStore): string[] {

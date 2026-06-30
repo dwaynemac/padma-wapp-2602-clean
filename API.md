@@ -958,6 +958,13 @@ async function bootstrapContacts(accountId) {
 - Poll `GET /accounts/:accountId/status` until `connectionState = open`
 - Retry the failed operation (`/sync` or `/avatar`)
 
+### QR never appears
+
+- Poll `GET /accounts/:accountId/status` after `POST /connect`; the QR is only available when `connectionState = qr`.
+- If status moves to `error` before `qr`, check server logs for Baileys disconnect details such as `statusCode: 428`.
+- After `POST /logout`, the next `POST /connect` starts a fresh pairing attempt with a fresh reconnect budget.
+- If the QR is scanned but pairing hangs on a WhatsApp passkey prompt, keep the server on the QR-friendly Chrome browser profile; the optional Baileys Desktop profile can currently trigger 428 disconnects.
+
 ### Contacts list is empty after login
 
 - Call `POST /accounts/:accountId/sync`

@@ -298,6 +298,12 @@ Tests cover:
 
 ## Troubleshooting
 
+### QR appears, but pairing does not complete
+
+Recent WhatsApp Web pairing/passkey changes can reject Baileys sockets that emulate the optional `Desktop` browser profile with `statusCode: 428`. This project keeps the Chrome browser profile for both fresh QR pairing and reconnects after pairing; prefer stability over Desktop-only extra history when maintaining this service.
+
+Maintainer note: this was changed after local logs showed the QR flow emit `hasQr: true` with the Chrome profile, but the session then switched to `Desktop` after scan and immediately failed with `Connection Terminated` / `statusCode: 428`. Baileys documents `Desktop` as optional for fuller history sync, so reverting may improve initial history backfill, but only do it after confirming QR pairing and post-scan reconnect both complete against the current WhatsApp Web version. If reverting, test a fresh `POST /logout`, `POST /connect`, QR scan, and first `POST /sync` in the demo client before deploying.
+
 ### `/web-client/` shows `{"error":"unauthorized"}`
 
 This is usually one of these issues:
