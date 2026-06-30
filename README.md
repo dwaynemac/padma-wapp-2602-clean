@@ -255,6 +255,20 @@ Or:
 asdf exec npm test
 ```
 
+### Testing from git worktrees
+
+Use project-local worktrees under the ignored `.worktrees/` directory:
+
+```bash
+git worktree add .worktrees/my-branch -b codex/my-branch
+cd .worktrees/my-branch
+asdf install
+asdf exec npm run setup:worktree
+asdf exec npm test
+```
+
+`setup:worktree` links `node_modules` from the main checkout into the worktree. Run `asdf exec npm install` in the main checkout first if dependencies are missing or changed.
+
 Tests cover:
 
 - config defaults
