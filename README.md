@@ -29,7 +29,7 @@ Runtime note:
 - This project targets Node 20+ and is pinned with `asdf` via `.tool-versions`.
 - The codebase is ESM (`"type": "module"`). Local TypeScript imports use explicit `.js` specifiers (required for Node ESM + `tsconfig` `NodeNext`).
 - The server still applies a Web Crypto polyfill as a compatibility safeguard for Baileys runtime assumptions.
-- The npm `baileys` v7 line is currently published as prereleases (`7.0.0-rc.*`), so the dependency is pinned to a v7 RC semver range instead of `^7.0.0`.
+- Baileys is pinned to upstream commit `731cd6b5d1991a16d0c65072fd3107c43968e4a9` on the `master` branch via an explicit Git dependency. (v7.0.0-rc13 + avatar fix)
 
 ## Project Layout
 

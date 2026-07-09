@@ -20,7 +20,7 @@
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@types/better-sqlite3": "^7.6.13",
-    "baileys": "^7.0.0-rc13",
+    "baileys": "git+https://github.com/WhiskeySockets/Baileys.git#731cd6b5d1991a16d0c65072fd3107c43968e4a9",
     "better-sqlite3": "^12.8.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
