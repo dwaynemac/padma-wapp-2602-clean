@@ -34,6 +34,7 @@ Runtime note:
 ## Project Layout
 
 - `/src` API server source
+- Async routes use `src/middleware/asyncHandler.ts` to forward failures to the shared Express error middleware.
 - `/web-client` example static client
 - `/data` runtime data (ignored)
 - `/logs` optional file logs (ignored)

@@ -198,6 +198,40 @@ function fakeManager(): jest.Mocked<AccountManagerPort> {
 }
 
 describe("account routes", () => {
+  it.each([
+    ["get", "/accounts", "listAccounts"],
+    ["put", "/accounts/acct1", "ensureAccount"],
+    ["get", "/accounts/acct1/status", "getStatus"],
+    ["post", "/accounts/acct1/connect", "connect"],
+    ["post", "/accounts/acct1/disconnect", "disconnect"],
+    ["post", "/accounts/acct1/logout", "logout"],
+    ["post", "/accounts/acct1/clear_data", "clearData"],
+    ["post", "/accounts/acct1/sync", "syncContacts"],
+    ["get", "/accounts/acct1/contacts", "listContacts"],
+    ["get", "/accounts/acct1/contacts/123", "getContactWithTags"],
+    ["get", "/accounts/acct1/contacts/123/check", "checkContactOnWhatsApp"],
+    ["get", "/accounts/acct1/contacts/123/avatar", "getContactAvatar"],
+    ["get", "/accounts/acct1/contacts/123/conversation", "getConversation"],
+    ["post", "/accounts/acct1/contacts/123/messages", "sendTextMessage"]
+  ] as const)("forwards failures from %s %s", async (method, path, operation) => {
+    const manager = fakeManager();
+    const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
+    const error = new AppError(503, "NOT_CONNECTED", "Account unavailable");
+
+    // Both immediate throws and rejected promises must reach the same error middleware.
+    manager[operation].mockImplementationOnce(() => { throw error; });
+    manager[operation].mockRejectedValueOnce(error);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(app)[method](path)
+        .set({"x-api-key": "secret"})
+        .send({text: "Hello"});
+      expect(response.status).toBe(503);
+      expect(response.body.error).toEqual({code: "NOT_CONNECTED", message: "Account unavailable"});
+    }
+    expect(manager[operation]).toHaveBeenCalledTimes(2);
+  });
+
   it("clears cached account data through the account route", async () => {
     const manager = fakeManager();
     const app = createApp({config: testConfig(), logger: pino({level: "silent"}), accountManager: manager});
